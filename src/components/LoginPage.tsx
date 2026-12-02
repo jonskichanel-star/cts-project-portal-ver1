@@ -36,7 +36,11 @@ interface LoginPageProps {
   isSigningInGoogle: boolean;
   authError: string | null;
   onClearAuthError: () => void;
-  onPortalLoginSuccess: (session: AuthSession) => void;
+  onPortalLoginSuccess: (
+    session: AuthSession,
+    firebaseBridge?: { email: string; password: string },
+    keepSignedIn?: boolean
+  ) => void;
   onSignInWithGoogle: (rememberDevice: boolean) => Promise<void>;
 }
 
@@ -149,7 +153,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         );
         return;
       }
-      onPortalLoginSuccess(result.session);
+      onPortalLoginSuccess(result.session, result.firebaseBridge, keepSignedIn);
     } finally {
       setIsSubmittingPortal(false);
     }
@@ -472,7 +476,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         <p className="text-[11px] text-slate-500 truncate">
                           {firebaseUserEmail
                             ? `Connected: ${firebaseUserEmail}`
-                            : 'Connect Google to save all dashboard updates'}
+                            : 'Portal username/password auto-syncs · Or connect Admin Google'}
                         </p>
                       </div>
                     </div>

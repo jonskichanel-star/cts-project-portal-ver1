@@ -16,7 +16,10 @@ import {
   UserPlus,
   Users,
   AlertCircle,
-  Lock
+  Lock,
+  KeyRound,
+  Loader2,
+  Cloud
 } from 'lucide-react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
 import {
@@ -43,6 +46,12 @@ interface AccessListPageProps {
   onToggleStatus: (email: string, nextStatus: AccessStatus) => Promise<void>;
   onRemoveUser: (email: string) => Promise<void>;
   onUpdateMaxUsersPerContractor: (nextMax: number) => Promise<void>;
+  portalUsersCount?: number;
+  totalPortalAccounts?: number;
+  isActivatingPortals?: boolean;
+  portalActivationProgress?: string | null;
+  portalActivationError?: string | null;
+  onActivatePortalAccounts?: () => Promise<void>;
 }
 
 export const AccessListPage: React.FC<AccessListPageProps> = ({
@@ -55,7 +64,13 @@ export const AccessListPage: React.FC<AccessListPageProps> = ({
   onAddUser,
   onToggleStatus,
   onRemoveUser,
-  onUpdateMaxUsersPerContractor
+  onUpdateMaxUsersPerContractor,
+  portalUsersCount = 0,
+  totalPortalAccounts = 34,
+  isActivatingPortals = false,
+  portalActivationProgress = null,
+  portalActivationError = null,
+  onActivatePortalAccounts
 }) => {
   // Add User Form State
   const [emailInput, setEmailInput] = useState('');
@@ -323,6 +338,72 @@ export const AccessListPage: React.FC<AccessListPageProps> = ({
           <span>Back to Dashboard</span>
         </button>
       </div>
+
+      {/* Username & Password Direct Firebase Access Activation Card */}
+      {onActivatePortalAccounts && (
+        <section className="solid-surface text-slate-900 p-5 sm:p-6 border-l-4 border-l-[#14B8A6]">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center shrink-0 mt-0.5">
+                <KeyRound className="w-5 h-5 text-[#0F766E]" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Username &amp; Password Direct Firebase Access (No Registration / No Google Login)
+                  </h3>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                      portalUsersCount >= totalPortalAccounts
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    <Cloud className="w-3 h-3" />
+                    <span className="tabular-nums">
+                      {portalUsersCount} / {totalPortalAccounts} Active
+                    </span>
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
+                  Activate all {totalPortalAccounts} portal usernames &amp; passwords (CTS Admin, Rollout, Wayleave, Finance, Management, Maribumi, Fiberhome, Seri Pancar, Seri Yakin, Huawei &amp; Redhoway) so users can sign in using <strong>only their username &amp; password</strong> and automatically read/save live Firebase data without registering or connecting Google.
+                </p>
+              </div>
+            </div>
+
+            <button
+              id="btn-activate-portal-accounts-firebase"
+              type="button"
+              disabled={isActivatingPortals}
+              onClick={() => void onActivatePortalAccounts()}
+              className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-slate-950 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isActivatingPortals ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{portalActivationProgress || 'Activating...'}</span>
+                </>
+              ) : (
+                <>
+                  <Cloud className="w-4 h-4 text-[#2DD4BF]" />
+                  <span>
+                    {portalUsersCount >= totalPortalAccounts
+                      ? `Re-Sync All ${totalPortalAccounts} Portal Accounts`
+                      : `Activate All ${totalPortalAccounts} Portal Accounts in Firebase`}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {portalActivationError && (
+            <div className="mt-3 flex items-start gap-2 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{portalActivationError}</span>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Summary KPI Row (Glass KPI Cards) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

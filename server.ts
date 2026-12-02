@@ -2,7 +2,11 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { handlePortalLogin, handlePortalSessionCheck } from './server/portalAuth.ts';
+import {
+  handlePortalLogin,
+  handlePortalProvisionRequest,
+  handlePortalSessionCheck
+} from './server/portalAuth.ts';
 import { handleAnalyzePoPdfRequest } from './server/poPdfAnalyzer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -32,6 +36,12 @@ async function startServer() {
   app.post('/api/auth/logout', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true });
+  });
+
+  app.post('/api/auth/portal-provision', async (req, res) => {
+    const result = await handlePortalProvisionRequest(req.headers.authorization);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(result.status).json(result.body);
   });
 
   // Server-side PO PDF analysis endpoint using Gemini API + digital PDF text fallback

@@ -1,20 +1,25 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   signOut,
   setPersistence,
   browserLocalPersistence,
   browserSessionPersistence,
   sendSignInLinkToEmail,
   isSignInWithEmailLink,
-  signInWithEmailLink
+  signInWithEmailLink,
+  type Auth
 } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'jonskichanel@gmail.com';
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 export const EMAIL_FOR_SIGNIN_STORAGE_KEY = 'cts_email_for_signin_v1';
 export const REMEMBER_DEVICE_STORAGE_KEY = 'cts_remember_device_v1';
 
@@ -119,10 +124,16 @@ export function clearSavedEmailForSignIn(): void {
 
 export async function signInWithGoogleFirebase(rememberDevice = true) {
   saveRememberDevicePreference(rememberDevice);
-  await setPersistence(
-    auth,
-    rememberDevice ? browserLocalPersistence : browserSessionPersistence
-  );
+  // Keep signInWithPopup synchronous on the click gesture for default local persistence
+  // so browser popup blockers (Chrome/Safari/Edge/iframes) do not block Google Sign-In.
+  if (rememberDevice) {
+    return signInWithPopup(auth, googleProvider);
+  }
+  try {
+    await setPersistence(auth, browserSessionPersistence);
+  } catch {
+    // Fall back to default persistence if session persistence is unavailable
+  }
   return signInWithPopup(auth, googleProvider);
 }
 
@@ -167,6 +178,71 @@ export async function completeCompanyEmailSignIn(email: string, rememberDevice =
     // ignore history errors
   }
   return result;
+}
+
+export async function signInPortalWithFirebaseBridge(
+  email: string,
+  password: string,
+  rememberDevice = true
+) {
+  saveRememberDevicePreference(rememberDevice);
+  if (!rememberDevice) {
+    try {
+      await setPersistence(auth, browserSessionPersistence);
+    } catch {
+      // Fall back to default persistence if session persistence is unavailable
+    }
+  }
+  return signInWithEmailAndPassword(auth, email, password);
+}
+
+/**
+ * Isolated secondary Firebase Auth instance used ONLY by verified Master Admin
+ * during one-click provisioning of portal accounts, without disturbing Master Admin's session.
+ */
+export function createSecondaryProvisionerAuth(): {
+  secondaryApp: FirebaseApp;
+  secondaryAuth: Auth;
+  ensurePortalAuthUid: (email: string, password: string) => Promise<string>;
+  cleanup: () => Promise<void>;
+} {
+  const secondaryApp = initializeApp(
+    firebaseConfig,
+    `cts-portal-provisioner-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  );
+  const secondaryAuth = getAuth(secondaryApp);
+
+  const ensurePortalAuthUid = async (email: string, password: string): Promise<string> => {
+    try {
+      const created = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+      return created.user.uid;
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (code === 'auth/email-already-in-use') {
+        const signedIn = await signInWithEmailAndPassword(secondaryAuth, email, password);
+        return signedIn.user.uid;
+      }
+      throw err;
+    }
+  };
+
+  const cleanup = async () => {
+    try {
+      await signOut(secondaryAuth);
+    } catch {
+      // ignore sign-out error on cleanup
+    }
+    try {
+      await deleteApp(secondaryApp);
+    } catch {
+      // ignore deleteApp error on cleanup
+    }
+  };
+
+  return { secondaryApp, secondaryAuth, ensurePortalAuthUid, cleanup };
 }
 
 export async function signOutGoogleFirebase() {

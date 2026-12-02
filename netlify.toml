@@ -26,6 +26,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/auth/portal-provision"
+  to = "/.netlify/functions/auth-portal-provision"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/finance/analyze-po-pdf"
   to = "/.netlify/functions/analyze-po-pdf"
   status = 200

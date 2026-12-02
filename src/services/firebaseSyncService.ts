@@ -19,7 +19,8 @@ import {
   db,
   BOOTSTRAPPED_ADMIN_EMAIL,
   OperationType,
-  handleFirestoreError
+  handleFirestoreError,
+  createSecondaryProvisionerAuth
 } from '../firebase';
 import type {
   TelecomProject,
@@ -82,11 +83,26 @@ export interface WorkspaceAccessContext {
   contractor?: string;
 }
 
+export interface PortalUserEntry {
+  uid: string;
+  username: string;
+  role: AccessRole;
+  contractor: string;
+  portalRole: string;
+  displayName: string;
+  status: AccessStatus;
+  grantedBy: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
 export type AccessVerificationResult =
   | {
       authorized: true;
       entry: AccessListEntry;
       isBootstrappedAdmin: boolean;
+      isPortalAccount?: boolean;
+      portalUser?: PortalUserEntry;
     }
   | {
       authorized: false;
@@ -1097,7 +1113,76 @@ function mapAccessListDoc(emailKey: string, data: Record<string, unknown>): Acce
  * - contractor (active) -> isolated to their assigned contractor
  * - Missing or disabled -> unauthorized ("Access not authorised. Please contact CTS admin.")
  */
+function mapPortalUserDoc(uid: string, data: Record<string, unknown>): PortalUserEntry {
+  return {
+    uid: typeof data.uid === 'string' && data.uid ? data.uid : uid,
+    username: typeof data.username === 'string' ? data.username : '',
+    role: data.role === 'master_admin' ? 'master_admin' : 'contractor',
+    contractor: typeof data.contractor === 'string' ? data.contractor : '',
+    portalRole: typeof data.portalRole === 'string' ? data.portalRole : 'cts-admin',
+    displayName: typeof data.displayName === 'string' ? data.displayName : 'Portal User',
+    status: data.status === 'disabled' ? 'disabled' : 'active',
+    grantedBy: typeof data.grantedBy === 'string' ? data.grantedBy : '',
+    createdAtIso: toIsoDate(data.createdAt),
+    updatedAtIso: toIsoDate(data.updatedAt)
+  };
+}
+
 export async function checkUserAccessInFirestore(user: User): Promise<AccessVerificationResult> {
+  // Password-based Portal Account (UID-bound /portalUsers/{uid} — strictly provisioned by Verified Master Admin)
+  if (!user.emailVerified) {
+    try {
+      const portalRef = doc(db, 'portalUsers', user.uid);
+      const portalSnap = await getDoc(portalRef);
+      if (!portalSnap.exists()) {
+        return {
+          authorized: false,
+          reason: 'not_listed',
+          message:
+            'This portal username is not yet activated in Firebase Cloud. Ask Master Admin to click "Activate Portal Accounts in Firebase".'
+        };
+      }
+      const portalUser = mapPortalUserDoc(user.uid, portalSnap.data());
+      if (portalUser.status !== 'active') {
+        return {
+          authorized: false,
+          reason: 'disabled',
+          message: UNAUTHORIZED_ACCESS_MESSAGE
+        };
+      }
+      if (portalUser.role === 'contractor' && !portalUser.contractor.trim()) {
+        return {
+          authorized: false,
+          reason: 'not_listed',
+          message: UNAUTHORIZED_ACCESS_MESSAGE
+        };
+      }
+      const entry: AccessListEntry = {
+        email: normalizeEmailKey(user.email || `${portalUser.username}@cts-portal.app`),
+        role: portalUser.role,
+        contractor: portalUser.contractor,
+        status: 'active',
+        addedBy: 'Master Admin Portal Provision',
+        createdAtIso: portalUser.createdAtIso,
+        updatedAtIso: portalUser.updatedAtIso
+      };
+      return {
+        authorized: true,
+        entry,
+        isBootstrappedAdmin: false,
+        isPortalAccount: true,
+        portalUser
+      };
+    } catch (error) {
+      console.error('Portal UID access verification failed:', error);
+      return {
+        authorized: false,
+        reason: 'error',
+        message: UNAUTHORIZED_ACCESS_MESSAGE
+      };
+    }
+  }
+
   const emailKey = normalizeEmailKey(user.email || '');
   if (!emailKey) {
     return {
@@ -1130,7 +1215,8 @@ export async function checkUserAccessInFirestore(user: User): Promise<AccessVeri
         return {
           authorized: true,
           entry: { ...mapped, role: 'master_admin', status: 'active' },
-          isBootstrappedAdmin: true
+          isBootstrappedAdmin: true,
+          isPortalAccount: false
         };
       }
       // Best-effort auto-seed bootstrapped admin in /accessList so they appear in Access List UI
@@ -1151,7 +1237,8 @@ export async function checkUserAccessInFirestore(user: User): Promise<AccessVeri
     return {
       authorized: true,
       entry: fallbackAdminEntry,
-      isBootstrappedAdmin: true
+      isBootstrappedAdmin: true,
+      isPortalAccount: false
     };
   }
 
@@ -1185,7 +1272,8 @@ export async function checkUserAccessInFirestore(user: User): Promise<AccessVeri
     return {
       authorized: true,
       entry,
-      isBootstrappedAdmin: false
+      isBootstrappedAdmin: false,
+      isPortalAccount: false
     };
   } catch (error) {
     console.error('Access verification check failed:', error);
@@ -1394,4 +1482,137 @@ export async function saveAccessSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+/**
+ * Verified Master Admin: Subscribe to all activated username/password portal accounts in /portalUsers
+ */
+export function subscribeToPortalUsers(
+  onChange: (entries: PortalUserEntry[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const portalQuery = query(collection(db, 'portalUsers'));
+  return onSnapshot(
+    portalQuery,
+    (snapshot) => {
+      const list = snapshot.docs.map((docSnap) =>
+        mapPortalUserDoc(docSnap.id, docSnap.data())
+      );
+      list.sort((a, b) => a.username.localeCompare(b.username));
+      onChange(list);
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        console.warn('Portal users subscription warning:', error);
+      }
+    }
+  );
+}
+
+interface ProvisionAccountPayload {
+  accountId: string;
+  username: string;
+  displayName: string;
+  portalRole: string;
+  accessRole: AccessRole;
+  contractor: string;
+  firebaseEmail: string;
+  firebasePassword: string;
+}
+
+/**
+ * Verified Master Admin (Google): One-click activation of all username & password portal accounts
+ * in Firebase Auth (Email/Password) and Firestore /portalUsers/{uid} so external & team users
+ * can sign in using ONLY their given username & password with automatic live Firebase sync.
+ */
+export async function activateAllPortalAccountsInFirebase(
+  masterAdminUser: User,
+  onProgress?: (done: number, total: number, username: string) => void
+): Promise<{ activated: number; total: number }> {
+  const idToken = await masterAdminUser.getIdToken();
+  const res = await fetch('/api/auth/portal-provision', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest'
+    }
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    accounts?: ProvisionAccountPayload[];
+    error?: string;
+  };
+
+  if (!res.ok || !Array.isArray(data.accounts)) {
+    throw new Error(
+      data.error || 'Could not load portal accounts from server for Firebase activation.'
+    );
+  }
+
+  const accounts = data.accounts;
+  const provisioner = createSecondaryProvisionerAuth();
+  let activated = 0;
+
+  try {
+    for (let i = 0; i < accounts.length; i++) {
+      const acc = accounts[i];
+      onProgress?.(i, accounts.length, acc.username);
+
+      const portalUid = await provisioner.ensurePortalAuthUid(
+        acc.firebaseEmail,
+        acc.firebasePassword
+      );
+
+      const portalRef = doc(db, 'portalUsers', portalUid);
+      const existingSnap = await getDoc(portalRef);
+
+      if (!existingSnap.exists()) {
+        await setDoc(portalRef, {
+          uid: portalUid,
+          username: clampString(acc.username, 80, 'portal'),
+          role: acc.accessRole === 'contractor' ? 'contractor' : 'master_admin',
+          contractor:
+            acc.accessRole === 'contractor' ? clampString(acc.contractor, 120, 'Contractor') : '',
+          portalRole: clampString(acc.portalRole, 80, 'cts-admin'),
+          displayName: clampString(acc.displayName, 120, acc.username),
+          status: 'active',
+          grantedBy: masterAdminUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        await updateDoc(portalRef, {
+          username: clampString(acc.username, 80, 'portal'),
+          role: acc.accessRole === 'contractor' ? 'contractor' : 'master_admin',
+          contractor:
+            acc.accessRole === 'contractor' ? clampString(acc.contractor, 120, 'Contractor') : '',
+          portalRole: clampString(acc.portalRole, 80, 'cts-admin'),
+          displayName: clampString(acc.displayName, 120, acc.username),
+          status: 'active',
+          updatedAt: serverTimestamp()
+        });
+      }
+
+      activated += 1;
+      onProgress?.(activated, accounts.length, acc.username);
+    }
+  } catch (err: unknown) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: string }).code)
+        : '';
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'Email/Password Sign-in is not enabled in Firebase Console yet. Open Firebase Console → Authentication → Sign-in method → Add new provider → Email/Password → Enable → Save, then click Activate again.'
+      );
+    }
+    throw err;
+  } finally {
+    await provisioner.cleanup();
+  }
+
+  return { activated, total: accounts.length };
 }

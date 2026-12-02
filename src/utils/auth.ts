@@ -153,6 +153,10 @@ export interface ServerAuthAttemptResult {
   ok: boolean;
   session?: AuthSession;
   token?: string;
+  firebaseBridge?: {
+    email: string;
+    password: string;
+  };
   error?: string;
 }
 
@@ -188,6 +192,7 @@ export async function authenticatePortalUserViaServer(
     const data = (await res.json().catch(() => ({}))) as {
       token?: string;
       session?: AuthSession;
+      firebaseBridge?: { email: string; password: string };
       error?: string;
     };
 
@@ -205,7 +210,8 @@ export async function authenticatePortalUserViaServer(
         ...data.session,
         authMethod: 'portal-password'
       },
-      token: data.token
+      token: data.token,
+      firebaseBridge: data.firebaseBridge
     };
   } catch {
     return {

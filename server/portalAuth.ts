@@ -1,4 +1,7 @@
 import crypto from 'crypto';
+import firebaseConfig from '../firebase-applet-config.json';
+
+const BOOTSTRAPPED_ADMIN_EMAIL = 'jonskichanel@gmail.com';
 
 export interface ServerPortalAccount {
   id: string;
@@ -35,6 +38,22 @@ export interface PortalSessionResponse {
   contractorName?: string;
   authMethod: 'portal-password';
   loggedInAt: string;
+}
+
+export interface PortalFirebaseBridgeCredentials {
+  email: string;
+  password: string;
+}
+
+export interface PortalProvisionAccountItem {
+  accountId: string;
+  username: string;
+  displayName: string;
+  portalRole: string;
+  accessRole: 'master_admin' | 'contractor';
+  contractor: string;
+  firebaseEmail: string;
+  firebasePassword: string;
 }
 
 const PORTAL_SESSION_SECRET =
@@ -568,10 +587,100 @@ export function handlePortalLogin(
     loggedInAt
   };
 
+  const firebaseBridge: PortalFirebaseBridgeCredentials = {
+    email: getPortalFirebaseEmail(matched.username),
+    password: derivePortalFirebasePassword(matched)
+  };
+
   return {
     status: 200,
-    body: { token, session }
+    body: { token, session, firebaseBridge }
   };
+}
+
+export function getPortalFirebaseEmail(username: string): string {
+  const clean = username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  return `${clean}@cts-portal.app`;
+}
+
+export function derivePortalFirebasePassword(account: ServerPortalAccount): string {
+  const bridgeSecret = process.env.PORTAL_FIREBASE_BRIDGE_SECRET?.trim() || '';
+  const digest = bridgeSecret
+    ? crypto
+        .createHmac('sha256', bridgeSecret)
+        .update(`${account.id}:${account.username}:${account.passwordHash}`)
+        .digest('base64url')
+    : crypto
+        .createHash('sha256')
+        .update(`${account.id}:${account.username}:${account.passwordHash}`)
+        .digest('base64url');
+  return `CtsFb#${digest.slice(0, 26)}`;
+}
+
+export async function handlePortalProvisionRequest(
+  authHeader: string | null | undefined
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const header = authHeader || '';
+  const idToken = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!idToken || idToken.length < 20) {
+    return { status: 401, body: { error: 'Missing Firebase Master Admin authentication token.' } };
+  }
+
+  const apiKey = typeof firebaseConfig.apiKey === 'string' ? firebaseConfig.apiKey.trim() : '';
+  if (!apiKey) {
+    return { status: 500, body: { error: 'Firebase API configuration is missing on the server.' } };
+  }
+
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken })
+      }
+    );
+
+    if (!lookupRes.ok) {
+      return { status: 401, body: { error: 'Invalid or expired Firebase ID token.' } };
+    }
+
+    const lookupData = (await lookupRes.json()) as {
+      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+    };
+    const verifiedUser = lookupData.users?.[0];
+    const verifiedEmail = (verifiedUser?.email || '').trim().toLowerCase();
+
+    if (!verifiedUser?.emailVerified || verifiedEmail !== BOOTSTRAPPED_ADMIN_EMAIL) {
+      return {
+        status: 403,
+        body: {
+          error: `Only the verified Master Admin (${BOOTSTRAPPED_ADMIN_EMAIL}) can activate portal accounts in Firebase.`
+        }
+      };
+    }
+
+    const accounts: PortalProvisionAccountItem[] = SERVER_PORTAL_ACCOUNTS.map((acc) => ({
+      accountId: acc.id,
+      username: acc.username,
+      displayName: acc.displayName,
+      portalRole: acc.role,
+      accessRole: acc.contractorName ? 'contractor' : 'master_admin',
+      contractor: acc.contractorName || '',
+      firebaseEmail: getPortalFirebaseEmail(acc.username),
+      firebasePassword: derivePortalFirebasePassword(acc)
+    }));
+
+    return {
+      status: 200,
+      body: { accounts }
+    };
+  } catch {
+    return {
+      status: 500,
+      body: { error: 'Unable to verify Master Admin token with Firebase Auth.' }
+    };
+  }
 }
 
 export function handlePortalSessionCheck(

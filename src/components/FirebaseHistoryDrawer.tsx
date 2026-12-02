@@ -36,6 +36,8 @@ interface FirebaseHistoryDrawerProps {
   historyLogs: DashboardHistoryLog[];
   projectsCount: number;
   financePosCount: number;
+  connectError?: string | null;
+  unauthorizedDomainHost?: string | null;
   onSignInGoogle: () => void;
   onSignOutGoogle: () => void;
   onManualCloudBackup: () => void;
@@ -170,6 +172,8 @@ export const FirebaseHistoryDrawer: React.FC<FirebaseHistoryDrawerProps> = ({
   historyLogs,
   projectsCount,
   financePosCount,
+  connectError,
+  unauthorizedDomainHost,
   onSignInGoogle,
   onSignOutGoogle,
   onManualCloudBackup,
@@ -177,6 +181,7 @@ export const FirebaseHistoryDrawer: React.FC<FirebaseHistoryDrawerProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [actionFilter, setActionFilter] = useState<string>('ALL');
+  const [copiedHost, setCopiedHost] = useState(false);
 
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -344,31 +349,57 @@ export const FirebaseHistoryDrawer: React.FC<FirebaseHistoryDrawerProps> = ({
               </div>
             </div>
           ) : (
-            <div className="bg-white border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
-                  <CloudOff className="w-5 h-5 text-amber-600" />
+            <div className="bg-white border border-amber-200 rounded-xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                    <CloudOff className="w-5 h-5 text-amber-600" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-extrabold text-slate-900">
+                      Connect Google Account to Save All History in Firebase
+                    </h3>
+                    <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                      Sign in with Google to enable real-time Firebase Firestore storage for all sites,
+                      Finance POs, Wayleave updates, EOT decisions, and full dashboard history logs.
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-xs font-extrabold text-slate-900">
-                    Connect Google Account to Save All History in Firebase
-                  </h3>
-                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                    Sign in with Google to enable real-time Firebase Firestore storage for all sites,
-                    Finance POs, Wayleave updates, EOT decisions, and full dashboard history logs.
-                  </p>
-                </div>
+                <button
+                  id="btn-firebase-signin-drawer"
+                  type="button"
+                  onClick={onSignInGoogle}
+                  disabled={isAuthLoading}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>{isAuthLoading ? 'Connecting...' : 'Sign In with Google'}</span>
+                </button>
               </div>
-              <button
-                id="btn-firebase-signin-drawer"
-                type="button"
-                onClick={onSignInGoogle}
-                disabled={isAuthLoading}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors whitespace-nowrap shrink-0"
-              >
-                <LogIn className="w-4 h-4" />
-                <span>{isAuthLoading ? 'Connecting...' : 'Sign In with Google'}</span>
-              </button>
+
+              {connectError && (
+                <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2.5 text-[11px] text-rose-800 space-y-2">
+                  <p className="font-semibold leading-relaxed">{connectError}</p>
+                  {unauthorizedDomainHost && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <code className="px-2 py-0.5 rounded bg-white border border-rose-200 font-mono text-[11px] text-rose-900">
+                        {unauthorizedDomainHost}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(unauthorizedDomainHost);
+                          setCopiedHost(true);
+                          setTimeout(() => setCopiedHost(false), 2000);
+                        }}
+                        className="px-2 py-0.5 rounded bg-rose-700 hover:bg-rose-800 text-white text-[10.5px] font-bold cursor-pointer"
+                      >
+                        {copiedHost ? 'Copied!' : 'Copy Domain'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

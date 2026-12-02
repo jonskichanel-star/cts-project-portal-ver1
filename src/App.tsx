@@ -90,7 +90,9 @@ import {
 } from './utils/auth';
 import {
   auth,
+  BOOTSTRAPPED_ADMIN_EMAIL,
   signInWithGoogleFirebase,
+  signInPortalWithFirebaseBridge,
   signOutGoogleFirebase,
   sendCompanyEmailLoginLink,
   checkIsEmailLinkUrl,
@@ -104,11 +106,14 @@ import {
   type AccessListEntry,
   type AccessRole,
   type AccessStatus,
+  type PortalUserEntry,
   DEFAULT_MAX_USERS_PER_CONTRACTOR,
   UNAUTHORIZED_ACCESS_MESSAGE,
   checkUserAccessInFirestore,
   subscribeToAccessList,
   subscribeToAccessSettings,
+  subscribeToPortalUsers,
+  activateAllPortalAccountsInFirebase,
   upsertAccessListEntry,
   updateAccessListEntryStatus,
   deleteAccessListEntry,
@@ -242,10 +247,18 @@ export default function App() {
   const [isCompletingEmailLink, setIsCompletingEmailLink] = useState<boolean>(false);
   const [needsEmailLinkConfirmation, setNeedsEmailLinkConfirmation] = useState<boolean>(false);
   const [loginAuthError, setLoginAuthError] = useState<string | null>(null);
+  const [firebaseConnectError, setFirebaseConnectError] = useState<string | null>(null);
+  const [firebaseUnauthorizedHost, setFirebaseUnauthorizedHost] = useState<string | null>(null);
+  const [copiedDomainNotice, setCopiedDomainNotice] = useState<boolean>(false);
+  const pendingConnectToastRef = useRef<boolean>(false);
   const [isCloudSyncing, setIsCloudSyncing] = useState<boolean>(false);
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
   const [historyLogs, setHistoryLogs] = useState<DashboardHistoryLog[]>([]);
   const [accessListEntries, setAccessListEntries] = useState<AccessListEntry[]>([]);
+  const [portalUsersEntries, setPortalUsersEntries] = useState<PortalUserEntry[]>([]);
+  const [isActivatingPortals, setIsActivatingPortals] = useState<boolean>(false);
+  const [portalActivationProgress, setPortalActivationProgress] = useState<string | null>(null);
+  const [portalActivationError, setPortalActivationError] = useState<string | null>(null);
   const [maxUsersPerContractor, setMaxUsersPerContractor] = useState<number>(DEFAULT_MAX_USERS_PER_CONTRACTOR);
   const migratedUidsRef = useRef<Set<string>>(new Set());
 
@@ -365,10 +378,10 @@ export default function App() {
     }, 4500);
   }, []);
 
-  // Firebase Write Helper (persists to Firestore + logs history when Google user is connected)
+  // Firebase Write Helper (persists to Firestore + logs history when Google or Portal Firebase user is connected)
   const runFirebaseTask = useCallback(
     async (task: (user: User) => Promise<void>) => {
-      if (!firebaseUser || !firebaseUser.emailVerified || !isOnline) return;
+      if (!firebaseUser || !verifiedAccess || !isOnline) return;
       setIsCloudSyncing(true);
       try {
         await task(firebaseUser);
@@ -383,7 +396,7 @@ export default function App() {
         setIsCloudSyncing(false);
       }
     },
-    [firebaseUser, isOnline, showToast]
+    [firebaseUser, verifiedAccess, isOnline, showToast]
   );
 
   const actorDisplayName = useMemo(() => {
@@ -485,7 +498,15 @@ export default function App() {
           }
           setAccessListEntries([]);
           setHistoryLogs([]);
-          setLoginAuthError(result.message || UNAUTHORIZED_ACCESS_MESSAGE);
+          const signedInEmail = user.email || 'this Google account';
+          const detailedError =
+            authSessionRef.current?.authMethod === 'portal-password'
+              ? `Google account "${signedInEmail}" is not in the Firebase Access List. Please sign in with ${BOOTSTRAPPED_ADMIN_EMAIL} (Master Admin) or authorize "${signedInEmail}" in Access List first.`
+              : result.message || UNAUTHORIZED_ACCESS_MESSAGE;
+          setLoginAuthError(detailedError);
+          setFirebaseConnectError(detailedError);
+          setFirebaseUnauthorizedHost(null);
+          pendingConnectToastRef.current = false;
           try {
             await signOutGoogleFirebase();
           } catch (signOutErr) {
@@ -500,10 +521,47 @@ export default function App() {
 
         const entry = result.entry;
         setLoginAuthError(null);
+        setFirebaseConnectError(null);
+        setFirebaseUnauthorizedHost(null);
         setVerifiedAccess(entry);
+
+        if (pendingConnectToastRef.current) {
+          pendingConnectToastRef.current = false;
+          showToast(
+            `Connected to Firebase Cloud (${entry.email}) — syncing all data live to Firestore.`,
+            'success'
+          );
+        }
 
         // If user is already signed in via portal username/password, keep their active portal session
         if (authSessionRef.current?.authMethod === 'portal-password') {
+          setIsCheckingAccess(false);
+          return;
+        }
+
+        // Restoring a persisted Firebase Email/Password portal session (on refresh / return visit)
+        if (result.isPortalAccount && result.portalUser) {
+          const pu = result.portalUser;
+          const restoredRole = (pu.portalRole || 'cts-admin') as DashboardRole;
+          const isMasterPortal = restoredRole === 'cts-admin';
+          const restoredSession: AuthSession = {
+            accountId: user.uid,
+            role: restoredRole,
+            username: pu.username,
+            displayName: pu.displayName || pu.username,
+            portalName: getDashboardRoleLabel(restoredRole),
+            canSwitchDashboards: isMasterPortal,
+            contractorName: pu.contractor || undefined,
+            authMethod: 'portal-password',
+            loggedInAt: new Date().toISOString()
+          };
+          setAuthSession(restoredSession);
+          setDashboardRole(restoredRole);
+          if (pu.role === 'contractor' && pu.contractor) {
+            setCurrentView('dashboard');
+            setProjects((prev) => prev.filter((p) => isSameContractor(p.contractor, pu.contractor)));
+            setFinancePos([]);
+          }
           setIsCheckingAccess(false);
           return;
         }
@@ -572,17 +630,41 @@ export default function App() {
 
   // Firebase Real-Time Workspace Subscriptions (strictly scoped by verifiedAccess role)
   useEffect(() => {
-    if (!isFirebaseAuthReady || !firebaseUser || !firebaseUser.emailVerified || !verifiedAccess) {
+    if (!isFirebaseAuthReady || !firebaseUser || !verifiedAccess) {
       setHistoryLogs([]);
       return;
     }
 
     let cancelled = false;
     const isMaster = verifiedAccess.role === 'master_admin';
+    const isVerifiedGoogleMaster = isMaster && Boolean(firebaseUser.emailVerified);
 
-    void ensureUserProfile(firebaseUser).catch((err) => {
-      console.error('Profile sync error:', err);
-    });
+    // Capture local projects & POs BEFORE onSnapshot attaches so a cached Firestore snapshot
+    // can never overwrite unsynced local-only sites before initial server reconciliation runs.
+    const initialLocalProjects = isMaster ? loadProjects() : [];
+    const initialLocalPos = isMaster ? loadFinancePos() : [];
+    const pendingUploadMap = new Map<string, TelecomProject>();
+    let hasReconciledInitialProjects = migratedUidsRef.current.has(firebaseUser.uid);
+
+    if (isMaster && initialLocalProjects.length > 0) {
+      try {
+        localStorage.setItem(
+          'cts_local_pre_sync_backup_v1',
+          JSON.stringify({
+            savedAt: new Date().toISOString(),
+            projects: initialLocalProjects
+          })
+        );
+      } catch {
+        // ignore storage quota errors on backup snapshot
+      }
+    }
+
+    if (firebaseUser.emailVerified) {
+      void ensureUserProfile(firebaseUser).catch((err) => {
+        console.error('Profile sync error:', err);
+      });
+    }
 
     const unsubscribeWorkspace = subscribeToFirebaseWorkspace(
       firebaseUser,
@@ -594,47 +676,64 @@ export default function App() {
         onProjectsChange: (cloudProjects, fromServerCount, isFromServer) => {
           if (cancelled) return;
 
-          // First-time migration runs ONLY for master_admin after confirming server has 0 projects
+          const cloudIdSet = new Set(cloudProjects.map((p) => p.id));
+
+          // Remove any pending uploads that are now confirmed in cloudProjects
+          cloudIdSet.forEach((id) => pendingUploadMap.delete(id));
+
+          // First-time migration/reconciliation runs ONLY for master_admin on the first confirmed server snapshot.
+          // Uploads any local sites or Finance POs not yet in Firestore so no offline/pre-login work is ever lost.
           if (
             isFromServer &&
             isMaster &&
-            fromServerCount === 0 &&
-            !migratedUidsRef.current.has(firebaseUser.uid)
+            !hasReconciledInitialProjects
           ) {
+            hasReconciledInitialProjects = true;
             migratedUidsRef.current.add(firebaseUser.uid);
-            const localProjects = loadProjects();
-            const localPos = loadFinancePos();
             const localContractors = loadCustomContractors();
             const localTypes = loadCustomProjectTypes();
-            if (localProjects.length > 0 || localPos.length > 0) {
+            const unsyncedLocalProjects = initialLocalProjects.filter((p) => !cloudIdSet.has(p.id));
+            const shouldUploadPos = fromServerCount === 0 && initialLocalPos.length > 0;
+
+            if (unsyncedLocalProjects.length > 0 || shouldUploadPos) {
+              unsyncedLocalProjects.forEach((p) => pendingUploadMap.set(p.id, p));
               setIsCloudSyncing(true);
               void syncLocalWorkspaceToFirebase({
                 user: firebaseUser,
-                projects: localProjects,
-                financePos: localPos,
+                projects: unsyncedLocalProjects,
+                financePos: shouldUploadPos ? initialLocalPos : [],
                 customContractors: localContractors,
                 customProjectTypes: localTypes,
                 actorName: actorDisplayName,
                 dashboardRole,
                 dashboardLabel: activeDashboardLabel,
-                reason: `Initial Firebase backup: migrated ${localProjects.length} existing site(s) and ${localPos.length} Finance PO(s) to Firebase.`
+                reason: `Firebase cloud backup: synced ${unsyncedLocalProjects.length} local site(s)${
+                  shouldUploadPos ? ` and ${initialLocalPos.length} Finance PO(s)` : ''
+                } to Firebase.`
               })
                 .then(() => {
                   if (!cancelled) {
                     setLastCloudSyncAt(new Date().toISOString());
-                    showToast(
-                      `Backed up ${localProjects.length} existing site(s) to Firebase Cloud!`,
-                      'success'
-                    );
+                    if (unsyncedLocalProjects.length > 0) {
+                      showToast(
+                        `Backed up ${unsyncedLocalProjects.length} local site(s) to Firebase Cloud!`,
+                        'success'
+                      );
+                    }
                   }
                 })
                 .catch((err) => {
                   console.error('Initial Firebase migration failed:', err);
+                  if (!cancelled) {
+                    showToast(
+                      'Could not upload some local sites to Firebase Cloud. They are kept safely on this device.',
+                      'alert'
+                    );
+                  }
                 })
                 .finally(() => {
                   if (!cancelled) setIsCloudSyncing(false);
                 });
-              return;
             }
           }
 
@@ -657,21 +756,31 @@ export default function App() {
             return;
           }
 
-          if (fromServerCount > 0) {
-            migratedUidsRef.current.add(firebaseUser.uid);
-            const merged = mergeLocalMediaIntoProjects(cloudProjects, loadProjects());
-            setProjects(merged);
-            saveProjects(merged);
-            setLastCloudSyncAt(new Date().toISOString());
+          // Preserve unsynced local sites while waiting for the first server snapshot or while uploading
+          const preservedLocalProjects: TelecomProject[] = !hasReconciledInitialProjects
+            ? initialLocalProjects.filter((p) => !cloudIdSet.has(p.id))
+            : Array.from(pendingUploadMap.values()).filter((p) => !cloudIdSet.has(p.id));
+
+          if (fromServerCount > 0 || preservedLocalProjects.length > 0) {
+            const mergedCloud = mergeLocalMediaIntoProjects(
+              cloudProjects,
+              initialLocalProjects.length > 0 ? initialLocalProjects : loadProjects()
+            );
+            const combined = [...preservedLocalProjects, ...mergedCloud];
+            setProjects(combined);
+            saveProjects(combined);
+            if (isFromServer) {
+              setLastCloudSyncAt(new Date().toISOString());
+            }
 
             setDetailModalProject((prev) =>
-              prev ? merged.find((p) => p.id === prev.id) || prev : null
+              prev ? combined.find((p) => p.id === prev.id) || prev : null
             );
             setSelectedProject((prev) =>
-              prev ? merged.find((p) => p.id === prev.id) || null : null
+              prev ? combined.find((p) => p.id === prev.id) || null : null
             );
             setDailyUpdateModalProject((prev) =>
-              prev ? merged.find((p) => p.id === prev.id) || null : null
+              prev ? combined.find((p) => p.id === prev.id) || null : null
             );
           }
         },
@@ -715,13 +824,19 @@ export default function App() {
 
     let unsubAccessList = () => {};
     let unsubAccessSettings = () => {};
-    if (isMaster) {
+    let unsubPortalUsers = () => {};
+    if (isVerifiedGoogleMaster) {
       unsubAccessList = subscribeToAccessList((entries) => {
         if (!cancelled) setAccessListEntries(entries);
       });
       unsubAccessSettings = subscribeToAccessSettings((settings) => {
         if (!cancelled) setMaxUsersPerContractor(settings.maxUsersPerContractor);
       });
+      unsubPortalUsers = subscribeToPortalUsers((entries) => {
+        if (!cancelled) setPortalUsersEntries(entries);
+      });
+    } else {
+      setPortalUsersEntries([]);
     }
 
     return () => {
@@ -729,6 +844,7 @@ export default function App() {
       unsubscribeWorkspace();
       unsubAccessList();
       unsubAccessSettings();
+      unsubPortalUsers();
     };
   }, [
     isFirebaseAuthReady,
@@ -744,12 +860,13 @@ export default function App() {
     async (rememberDevice = true) => {
       setIsFirebaseAuthLoading(true);
       setLoginAuthError(null);
+      setFirebaseConnectError(null);
+      setFirebaseUnauthorizedHost(null);
+      pendingConnectToastRef.current = Boolean(authSessionRef.current);
       try {
         await signInWithGoogleFirebase(rememberDevice);
-        if (authSessionRef.current) {
-          showToast('Connected to Firebase Cloud — all dashboard data is now syncing automatically.', 'success');
-        }
       } catch (error: unknown) {
+        pendingConnectToastRef.current = false;
         console.error('Google Sign-In error:', error);
         const code =
           error && typeof error === 'object' && 'code' in error
@@ -759,11 +876,21 @@ export default function App() {
           let message = 'Google Sign-In failed. Please try again.';
           if (code === 'auth/unauthorized-domain') {
             const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-            message = `Firebase blocked sign-in from "${host}". Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`;
+            setFirebaseUnauthorizedHost(host);
+            message = `Firebase blocked Google Sign-In on "${host}". Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains, then click Connect Firebase Cloud again.`;
           } else if (code === 'auth/popup-blocked') {
-            message = 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+            message =
+              'Your browser blocked the Google Sign-In popup. Allow popups for this site and click Connect Firebase Cloud again.';
+          } else if (code === 'auth/network-request-failed') {
+            message = 'Network error reaching Firebase Authentication. Check your internet connection and retry.';
+          } else if (code === 'auth/operation-not-allowed') {
+            message =
+              'Google Sign-In is disabled in Firebase Console. Enable Google under Authentication → Sign-in method.';
+          } else if (code) {
+            message = `Firebase Sign-In error (${code}). Please retry or check Firebase Console settings.`;
           }
           setLoginAuthError(message);
+          setFirebaseConnectError(message);
           if (authSessionRef.current) {
             showToast(message, 'alert');
           }
@@ -1511,19 +1638,93 @@ export default function App() {
     });
   };
 
-  // Handle successful server-verified Username & Password login
-  const handlePortalLoginSuccess = useCallback((session: AuthSession) => {
-    setLoginAuthError(null);
-    setAuthSession(session);
-    setDashboardRole(session.role);
-    setCurrentView('dashboard');
-    try {
-      localStorage.setItem(ROLE_STORAGE_KEY, session.role);
-    } catch {
-      // ignore storage errors
+  // Handle successful server-verified Username & Password login + automatic Firebase Cloud sync
+  const handlePortalLoginSuccess = useCallback(
+    (
+      session: AuthSession,
+      firebaseBridge?: { email: string; password: string },
+      keepSignedIn = true
+    ) => {
+      setLoginAuthError(null);
+      setFirebaseConnectError(null);
+      setFirebaseUnauthorizedHost(null);
+      setAuthSession(session);
+      setDashboardRole(session.role);
+      setCurrentView('dashboard');
+      try {
+        localStorage.setItem(ROLE_STORAGE_KEY, session.role);
+      } catch {
+        // ignore storage errors
+      }
+
+      if (firebaseBridge?.email && firebaseBridge?.password) {
+        pendingConnectToastRef.current = true;
+        void signInPortalWithFirebaseBridge(
+          firebaseBridge.email,
+          firebaseBridge.password,
+          keepSignedIn
+        ).catch((err: unknown) => {
+          pendingConnectToastRef.current = false;
+          const code =
+            err && typeof err === 'object' && 'code' in err
+              ? String((err as { code?: string }).code)
+              : '';
+          if (
+            code === 'auth/operation-not-allowed' ||
+            code === 'auth/user-not-found' ||
+            code === 'auth/invalid-credential'
+          ) {
+            setFirebaseConnectError(
+              `Username & password Firebase Cloud Sync is not activated yet. Master Admin (${BOOTSTRAPPED_ADMIN_EMAIL}) needs to enable Email/Password in Firebase Console and click "Activate All 34 Portal Accounts" once.`
+            );
+          } else if (code === 'auth/network-request-failed') {
+            setFirebaseConnectError(
+              'Network error while connecting to Firebase Cloud. Working locally until connection resumes.'
+            );
+          }
+        });
+      }
+
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
+
+  // Verified Master Admin: One-click activation of all 34 username & password portal accounts in Firebase
+  const handleActivatePortalAccounts = useCallback(async () => {
+    if (!firebaseUser || !firebaseUser.emailVerified || verifiedAccess?.role !== 'master_admin') {
+      setPortalActivationError(
+        `Please sign in with your verified Master Admin Google account (${BOOTSTRAPPED_ADMIN_EMAIL}) first.`
+      );
+      return;
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+
+    setIsActivatingPortals(true);
+    setPortalActivationError(null);
+    setPortalActivationProgress('Loading 34 portal accounts...');
+    try {
+      const result = await activateAllPortalAccountsInFirebase(
+        firebaseUser,
+        (done, total, username) => {
+          setPortalActivationProgress(`Activating ${done}/${total} (${username})...`);
+        }
+      );
+      showToast(
+        `Activated all ${result.activated}/${result.total} username & password accounts in Firebase Cloud!`,
+        'success'
+      );
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Could not activate portal accounts in Firebase Cloud.';
+      setPortalActivationError(message);
+      showToast(message, 'alert');
+    } finally {
+      setIsActivatingPortals(false);
+      setPortalActivationProgress(null);
+    }
+  }, [firebaseUser, verifiedAccess, showToast]);
 
   // Sign out from Portal Session and Firebase Auth, then return to Login Page
   const handleLogout = () => {
@@ -1532,8 +1733,11 @@ export default function App() {
     setAuthSession(null);
     setVerifiedAccess(null);
     setAccessListEntries([]);
+    setPortalUsersEntries([]);
     setHistoryLogs([]);
     setLoginAuthError(null);
+    setFirebaseConnectError(null);
+    setFirebaseUnauthorizedHost(null);
     setEditingProject(null);
     setSelectedProject(null);
     setDetailModalProject(null);
@@ -2764,33 +2968,120 @@ export default function App() {
       )}
 
       {/* Slim Firebase Cloud Connection Prompt (shown when signed in with username/password before connecting Firebase Cloud) */}
-      {!firebaseUser && isOnline && (
-        <div className="bg-blue-950/65 backdrop-blur-md border-b border-blue-400/25 text-blue-100 text-xs py-1.5 px-4">
-          <div className="max-w-7xl mx-auto w-full flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2 min-w-0">
-              <Cloud className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-              <span className="truncate">
-                <strong className="text-white font-semibold">Firebase Cloud Sync not connected yet.</strong>{' '}
-                Connect Google to save and sync all sites, POs, and updates to Firebase Firestore across all devices.
-              </span>
+      {(!firebaseUser || !verifiedAccess) && isOnline && (
+        <div
+          className={`backdrop-blur-md border-b text-xs py-2 px-4 ${
+            firebaseConnectError
+              ? 'bg-rose-950/75 border-rose-400/35 text-rose-100'
+              : 'bg-blue-950/65 border-blue-400/25 text-blue-100'
+          }`}
+        >
+          <div className="max-w-7xl mx-auto w-full space-y-1.5">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                {firebaseConnectError ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                )}
+                <span className={firebaseConnectError ? 'leading-snug' : 'truncate'}>
+                  {firebaseConnectError ? (
+                    <>
+                      <strong className="text-white font-semibold">Firebase connection issue:</strong>{' '}
+                      {firebaseConnectError}
+                    </>
+                  ) : (
+                    <>
+                      <strong className="text-white font-semibold">Firebase Cloud Sync not connected yet.</strong>{' '}
+                      Connect Google ({BOOTSTRAPPED_ADMIN_EMAIL} or an Access List email) to save &amp; sync all sites, POs, and updates to Firebase Firestore.
+                    </>
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {firebaseUnauthorizedHost && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(firebaseUnauthorizedHost);
+                      setCopiedDomainNotice(true);
+                      setTimeout(() => setCopiedDomainNotice(false), 2000);
+                    }}
+                    className="h-6 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white border border-white/25 font-semibold text-[11px] whitespace-nowrap cursor-pointer"
+                  >
+                    {copiedDomainNotice ? 'Copied Domain!' : `Copy "${firebaseUnauthorizedHost}"`}
+                  </button>
+                )}
+                <button
+                  id="btn-connect-firebase-banner"
+                  type="button"
+                  disabled={isFirebaseAuthLoading}
+                  onClick={() => void handleSignInGoogleFirebase(true)}
+                  className="h-6 px-2.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-slate-950 font-semibold text-[11px] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {isFirebaseAuthLoading ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Cloud className="w-3 h-3" />
+                  )}
+                  <span>
+                    {isFirebaseAuthLoading
+                      ? 'Connecting...'
+                      : firebaseConnectError
+                      ? 'Retry Connect Firebase'
+                      : 'Connect Firebase Cloud'}
+                  </span>
+                </button>
+              </div>
             </div>
-            <button
-              id="btn-connect-firebase-banner"
-              type="button"
-              disabled={isFirebaseAuthLoading}
-              onClick={() => void handleSignInGoogleFirebase(true)}
-              className="h-6 px-2.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-slate-950 font-semibold text-[11px] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {isFirebaseAuthLoading ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Cloud className="w-3 h-3" />
-              )}
-              <span>{isFirebaseAuthLoading ? 'Connecting...' : 'Connect Firebase Cloud'}</span>
-            </button>
           </div>
         </div>
       )}
+
+      {/* One-Time Master Admin Prompt: Activate All 34 Username & Password Accounts in Firebase */}
+      {firebaseUser?.emailVerified &&
+        verifiedAccess?.role === 'master_admin' &&
+        isOnline &&
+        currentView === 'dashboard' &&
+        portalUsersEntries.length < 34 && (
+          <div className="bg-teal-950/75 backdrop-blur-md border-b border-teal-400/30 text-teal-100 text-xs py-2 px-4">
+            <div className="max-w-7xl mx-auto w-full flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <Cloud className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                <span className="leading-snug">
+                  <strong className="text-white font-semibold">
+                    Enable Username &amp; Password Firebase Sync ({portalUsersEntries.length}/34 active):
+                  </strong>{' '}
+                  Click once so all external &amp; team users can log in using only their username &amp; password without Google or registration.
+                  {portalActivationError && (
+                    <span className="block text-rose-200 font-semibold mt-0.5">
+                      {portalActivationError}
+                    </span>
+                  )}
+                </span>
+              </div>
+              <button
+                id="btn-banner-activate-portals"
+                type="button"
+                disabled={isActivatingPortals}
+                onClick={() => void handleActivatePortalAccounts()}
+                className="h-6 px-3 rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] disabled:opacity-60 text-slate-950 font-semibold text-[11px] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isActivatingPortals ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>{portalActivationProgress || 'Activating...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Cloud className="w-3 h-3" />
+                    <span>Activate All 34 Portal Accounts</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Offline Alert Strip if in Offline Mode */}
       {!isOnline && (
@@ -2826,6 +3117,14 @@ export default function App() {
           onToggleStatus={handleToggleAccessUserStatus}
           onRemoveUser={handleRemoveAccessUser}
           onUpdateMaxUsersPerContractor={handleUpdateMaxUsersPerContractor}
+          portalUsersCount={portalUsersEntries.length}
+          totalPortalAccounts={34}
+          isActivatingPortals={isActivatingPortals}
+          portalActivationProgress={portalActivationProgress}
+          portalActivationError={portalActivationError}
+          onActivatePortalAccounts={
+            firebaseUser?.emailVerified ? handleActivatePortalAccounts : undefined
+          }
         />
       ) : currentView === 'add-project' ? (
         <div className="flex-1 w-full py-6 px-4 sm:px-6 lg:px-8">
@@ -3338,6 +3637,8 @@ export default function App() {
         historyLogs={historyLogs}
         projectsCount={projects.length}
         financePosCount={financePos.length}
+        connectError={firebaseConnectError}
+        unauthorizedDomainHost={firebaseUnauthorizedHost}
         onSignInGoogle={() => handleSignInGoogleFirebase(true)}
         onSignOutGoogle={handleLogout}
         onManualCloudBackup={handleManualCloudBackup}

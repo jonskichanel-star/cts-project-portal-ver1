@@ -347,6 +347,35 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["maxUsersPerContractor", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "PortalUserRecord": {
+      "title": "PortalUserRecord",
+      "description": "Master-Admin-provisioned portal username & password account mapped by Firebase Auth UID for password-only login with live Firestore sync.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["master_admin", "contractor"], "maxLength": 32 },
+        "contractor": { "type": "string", "maxLength": 120 },
+        "portalRole": { "type": "string", "maxLength": 80 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "disabled"], "maxLength": 20 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "username",
+        "role",
+        "contractor",
+        "portalRole",
+        "displayName",
+        "status",
+        "grantedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -365,6 +394,10 @@
     "/accessSettings/{settingId}": {
       "schema": { "$ref": "#/entities/AccessSettings" },
       "description": "Global access control settings (maxUsersPerContractor)."
+    },
+    "/portalUsers/{userId}": {
+      "schema": { "$ref": "#/entities/PortalUserRecord" },
+      "description": "Master-Admin-activated username/password portal accounts indexed by Firebase Auth UID."
     },
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/ProjectRecord" },

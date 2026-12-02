@@ -353,6 +353,24 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
             </button>
 
+            {/* Firebase Cloud Connected Indicator (visible at a glance when connected) */}
+            {firebaseUser && onOpenFirebaseHistory && (
+              <button
+                id="btn-navbar-firebase-status"
+                type="button"
+                onClick={onOpenFirebaseHistory}
+                title={`Firebase Connected (${firebaseUser.email || 'Cloud Sync Active'}) — click to view sync & history`}
+                className="hidden lg:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-500/14 hover:bg-emerald-500/22 border border-emerald-400/35 text-xs font-medium text-emerald-200 transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isCloudSyncing ? (
+                  <RefreshCw className="w-3.5 h-3.5 text-emerald-300 animate-spin shrink-0" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                )}
+                <span>{isCloudSyncing ? 'Syncing' : 'Firebase'}</span>
+              </button>
+            )}
+
             {/* Alerts Button with Attention Glow, Severity Pulse & All Clear State */}
             {(() => {
               const hasAlerts = alerts.length > 0;
