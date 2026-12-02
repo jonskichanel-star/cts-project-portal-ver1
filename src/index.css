@@ -1,0 +1,286 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  --exec-accent: #14B8A6;
+  --exec-accent-hover: #0D9488;
+  --exec-navy: #0F1B2D;
+  --exec-indigo: #1E2A4A;
+  --exec-teal-deep: #0E4F5C;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  background-color: #0F1B2D;
+  color: #FFFFFF;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Deep executive gradient backdrop */
+.exec-canvas {
+  background: linear-gradient(135deg, #0F1B2D 0%, #1E2A4A 52%, #0E4F5C 100%);
+  background-attachment: fixed;
+}
+
+/* Glassmorphism panels — solid dark fallback when backdrop-filter is unsupported */
+.glass-panel {
+  background: rgba(15, 27, 45, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 16px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .glass-panel {
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+}
+
+/* Glass top header & Master Admin strip */
+.glass-bar {
+  background: rgba(15, 27, 45, 0.92);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.24);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .glass-bar {
+    background: rgba(15, 27, 45, 0.66);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+}
+
+.glass-strip {
+  background: rgba(15, 27, 45, 0.9);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .glass-strip {
+    background: rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+}
+
+/* Glass dropdown menus & popovers (high contrast over solid light cards) */
+.glass-dropdown {
+  background: rgba(15, 27, 45, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .glass-dropdown {
+    background: rgba(15, 27, 45, 0.84);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+}
+
+/* Glass KPI cards with lift & border brighten on hover */
+.kpi-glass-card {
+  background: rgba(15, 27, 45, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 16px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .kpi-glass-card {
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+}
+
+.kpi-glass-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.32);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .kpi-glass-card:hover {
+    background: rgba(255, 255, 255, 0.11);
+  }
+}
+
+/* Solid light surface for high-legibility filters, tables & forms */
+.solid-surface {
+  background-color: #FFFFFF;
+  color: #0F172A;
+  border: 1px solid rgba(226, 232, 240, 0.92);
+  border-radius: 16px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.22);
+}
+
+/* Teal progress glow */
+.teal-progress-glow {
+  background-color: #14B8A6;
+  box-shadow: 0 0 12px rgba(20, 184, 166, 0.55);
+}
+
+/* =====================================================================
+   Attention Glow System (Alerts Button & Overdue Stages KPI Cards)
+   ===================================================================== */
+
+@keyframes attention-pulse-red {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
+  }
+}
+
+@keyframes attention-pulse-critical {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.82);
+  }
+  100% {
+    box-shadow: 0 0 0 11px rgba(239, 68, 68, 0);
+  }
+}
+
+@keyframes attention-pulse-major {
+  0% {
+    box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.62);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(234, 88, 12, 0);
+  }
+}
+
+@keyframes attention-badge-pulse-red {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.72);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);
+  }
+}
+
+@keyframes attention-badge-pulse-critical {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.9);
+  }
+  100% {
+    box-shadow: 0 0 0 9px rgba(239, 68, 68, 0);
+  }
+}
+
+@keyframes attention-badge-pulse-major {
+  0% {
+    box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.75);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgba(234, 88, 12, 0);
+  }
+}
+
+@keyframes attention-dot-blink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* Pulsing card / button rings by severity */
+.attention-pulse-red {
+  animation: attention-pulse-red 1.6s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+.attention-pulse-critical {
+  animation: attention-pulse-critical 1s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+.attention-pulse-major {
+  animation: attention-pulse-major 2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+/* Pulsing alert count badge */
+.attention-badge-pulse-red {
+  animation: attention-badge-pulse-red 1.6s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+.attention-badge-pulse-critical {
+  animation: attention-badge-pulse-critical 1s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+.attention-badge-pulse-major {
+  animation: attention-badge-pulse-major 2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+/* Softly blinking status dot next to label */
+.attention-dot-blink {
+  animation: attention-dot-blink 1.6s ease-in-out infinite;
+}
+
+.attention-dot-blink-critical {
+  animation: attention-dot-blink 1s ease-in-out infinite;
+}
+
+.attention-dot-blink-major {
+  animation: attention-dot-blink 2s ease-in-out infinite;
+}
+
+/* Steady red glow (used when acknowledged or under reduced motion) */
+.attention-glow-steady-red {
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.45), 0 0 16px rgba(239, 68, 68, 0.24);
+}
+
+.attention-glow-steady-critical {
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.65), 0 0 20px rgba(239, 68, 68, 0.34);
+}
+
+.attention-glow-steady-major {
+  box-shadow: 0 0 0 1px rgba(234, 88, 12, 0.5), 0 0 16px rgba(234, 88, 12, 0.24);
+}
+
+/* Respect reduced motion preferences: steady glow, no animation */
+@media (prefers-reduced-motion: reduce) {
+  .kpi-glass-card {
+    transition: none;
+  }
+  .kpi-glass-card:hover {
+    transform: none;
+  }
+  .attention-pulse-red,
+  .attention-badge-pulse-red {
+    animation: none !important;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.45), 0 0 14px rgba(239, 68, 68, 0.3);
+  }
+  .attention-pulse-critical,
+  .attention-badge-pulse-critical {
+    animation: none !important;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.62), 0 0 18px rgba(239, 68, 68, 0.42);
+  }
+  .attention-pulse-major,
+  .attention-badge-pulse-major {
+    animation: none !important;
+    box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.5), 0 0 14px rgba(234, 88, 12, 0.32);
+  }
+  .attention-dot-blink,
+  .attention-dot-blink-critical,
+  .attention-dot-blink-major {
+    animation: none !important;
+    opacity: 1;
+  }
+}

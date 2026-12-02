@@ -1,0 +1,386 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Google user profile with role metadata for CTS Project Dashboard cloud persistence.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document ID.",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email address.",
+          "maxLength": 256
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google profile avatar URL.",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "member"],
+          "description": "Application access role; standard users are restricted to member.",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registry of users granted administrative access to the CTS Firebase workspace.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email.",
+          "maxLength": 256
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "UID of the admin who granted access.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "ProjectRecord": {
+      "title": "ProjectRecord",
+      "description": "Synced telecom site project shared across CTS Project (Master), CTS Project (Rollout), Wayleave, Finance, Management, and Contractor dashboards.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "dashboardDivision": {
+          "type": "string",
+          "enum": ["cts-project", "cts-network"],
+          "maxLength": 32
+        },
+        "projectType": { "type": "string", "maxLength": 80 },
+        "region": { "type": "string", "maxLength": 100 },
+        "leadTechnician": { "type": "string", "maxLength": 120 },
+        "contractor": { "type": "string", "maxLength": 120 },
+        "clientOperator": { "type": "string", "maxLength": 120 },
+        "startDate": { "type": "string", "maxLength": 30 },
+        "actualCompletionDate": { "type": "string", "maxLength": 30 },
+        "targetEndDate": { "type": "string", "maxLength": 30 },
+        "ctsRfsDate": { "type": "string", "maxLength": 30 },
+        "originalCtsRfsDate": { "type": "string", "maxLength": 30 },
+        "approvedEotRfsDate": { "type": "string", "maxLength": 30 },
+        "eotApplications": {
+          "type": "array",
+          "description": "Extension of Time submissions and decisions (max 50 entries).",
+          "items": { "type": "object" }
+        },
+        "poNumber": { "type": "string", "maxLength": 80 },
+        "poValue": { "type": "string", "maxLength": 60 },
+        "poDate": { "type": "string", "maxLength": 30 },
+        "sofDate": { "type": "string", "maxLength": 30 },
+        "poStatus": { "type": "string", "maxLength": 40 },
+        "poProgress": { "type": "string", "maxLength": 200 },
+        "poVendor": { "type": "string", "maxLength": 120 },
+        "poRemarks": { "type": "string", "maxLength": 1000 },
+        "linkedFinancePoId": { "type": "string", "maxLength": 100 },
+        "poDocumentName": { "type": "string", "maxLength": 200 },
+        "poDocumentSizeBytes": { "type": "number", "minimum": 0 },
+        "voPos": {
+          "type": "array",
+          "description": "Variation Order PO entries (max 50 entries).",
+          "items": { "type": "object" }
+        },
+        "totalPoValue": { "type": "string", "maxLength": 60 },
+        "budget": { "type": "string", "maxLength": 60 },
+        "overallProgress": { "type": "number", "minimum": 0, "maximum": 100 },
+        "status": {
+          "type": "string",
+          "enum": ["On Track", "Delayed", "Critical Overdue", "Completed"],
+          "maxLength": 32
+        },
+        "projectStatus": { "type": "string", "maxLength": 80 },
+        "wayleave": {
+          "type": "object",
+          "description": "Wayleave authority permit status, progress, and update logs."
+        },
+        "milestones": {
+          "type": "object",
+          "description": "Map of work stage names to MilestoneProgress objects."
+        },
+        "photos": {
+          "type": "array",
+          "description": "Site photo metadata records (max 50 entries, large raw media excluded).",
+          "items": { "type": "object" }
+        },
+        "handoverDocuments": {
+          "type": "array",
+          "description": "Handover document metadata records (max 50 entries, raw PDFs excluded).",
+          "items": { "type": "object" }
+        },
+        "recentUpdates": {
+          "type": "array",
+          "description": "Chronological daily field update logs (max 100 entries).",
+          "items": { "type": "object" }
+        },
+        "checkInOutLogs": {
+          "type": "array",
+          "description": "Contractor site check-in and check-out logs with weather condition and remarks (max 200 entries).",
+          "items": { "type": "object" }
+        },
+        "coordinates": { "type": "object" },
+        "startCoordinates": { "type": "object" },
+        "endCoordinates": { "type": "object" },
+        "kmlFileName": { "type": "string", "maxLength": 200 },
+        "kmlUploadedAt": { "type": "string", "maxLength": 40 },
+        "kmlRoutePoints": {
+          "type": "array",
+          "description": "Downsampled flattened KML route coordinates (max 250 points).",
+          "items": { "type": "object" }
+        },
+        "kmlRoutes": {
+          "type": "array",
+          "description": "Parsed KML route polylines (max 25 route segments).",
+          "items": { "type": "object" }
+        },
+        "kmlPlacemarks": {
+          "type": "array",
+          "description": "Parsed KML point placemarks (max 50 waypoints).",
+          "items": { "type": "object" }
+        },
+        "kmlTotalDistanceKm": { "type": "number", "minimum": 0 },
+        "siteAddress": { "type": "string", "maxLength": 300 },
+        "lastSyncAt": { "type": "string", "maxLength": 40 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedByRole": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "code",
+        "name",
+        "region",
+        "leadTechnician",
+        "contractor",
+        "clientOperator",
+        "startDate",
+        "targetEndDate",
+        "overallProgress",
+        "status",
+        "milestones",
+        "photos",
+        "recentUpdates",
+        "lastSyncAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FinancePoRecord": {
+      "title": "FinancePoRecord",
+      "description": "Finance Department uploaded Purchase Order registry synced across Finance and CTS dashboards.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "poNumber": { "type": "string", "maxLength": 80 },
+        "linkName": { "type": "string", "maxLength": 250 },
+        "poDate": { "type": "string", "maxLength": 30 },
+        "poTotalValue": { "type": "string", "maxLength": 60 },
+        "rfsDate": { "type": "string", "maxLength": 30 },
+        "vendor": { "type": "string", "maxLength": 120 },
+        "remarks": { "type": "string", "maxLength": 1000 },
+        "poDocumentName": { "type": "string", "maxLength": 200 },
+        "poDocumentSizeBytes": { "type": "number", "minimum": 0 },
+        "uploadedAt": { "type": "string", "maxLength": 40 },
+        "uploadedBy": { "type": "string", "maxLength": 120 },
+        "linkedProjectId": { "type": "string", "maxLength": 100 },
+        "linkedProjectCode": { "type": "string", "maxLength": 60 },
+        "linkedProjectName": { "type": "string", "maxLength": 200 },
+        "linkedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "poNumber",
+        "poDate",
+        "poTotalValue",
+        "rfsDate",
+        "vendor",
+        "uploadedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HistoryLogRecord": {
+      "title": "HistoryLogRecord",
+      "description": "Immutable audit trail capturing every change, update, approval, PO upload, and sync event across all CTS dashboards.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "PROJECT_CREATED",
+            "PROJECT_UPDATED",
+            "PROJECT_DELETED",
+            "DAILY_UPDATE",
+            "CHECK_IN_OUT_LOGGED",
+            "STAGE_DEADLINE_UPDATED",
+            "COMPLETION_DATE_UPDATED",
+            "WAYLEAVE_UPDATED",
+            "FINANCE_PO_UPLOADED",
+            "FINANCE_PO_LINKED",
+            "FINANCE_PO_UPDATED",
+            "FINANCE_PO_DELETED",
+            "EOT_SUBMITTED",
+            "EOT_REVIEWED",
+            "HANDOVER_UPDATED",
+            "CATALOG_UPDATED",
+            "ACCESS_LIST_UPDATED",
+            "WORKSPACE_SYNCED",
+            "WORKSPACE_RESET"
+          ],
+          "maxLength": 40
+        },
+        "dashboardRole": { "type": "string", "maxLength": 80 },
+        "dashboardLabel": { "type": "string", "maxLength": 120 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "projectId": { "type": "string", "maxLength": 100 },
+        "projectCode": { "type": "string", "maxLength": 60 },
+        "projectName": { "type": "string", "maxLength": 200 },
+        "contractor": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "details": { "type": "string", "maxLength": 2000 },
+        "snapshot": { "type": "object" },
+        "clientTimestamp": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "actionType",
+        "dashboardRole",
+        "dashboardLabel",
+        "actorName",
+        "summary",
+        "createdAt"
+      ]
+    },
+    "CatalogConfig": {
+      "title": "CatalogConfig",
+      "description": "Custom contractors and project types synchronized across user sessions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "customContractors": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "customProjectTypes": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "customContractors", "customProjectTypes", "createdAt", "updatedAt"]
+    },
+    "AccessListEntry": {
+      "title": "AccessListEntry",
+      "description": "Authorised email access control record checked on every login. Document ID is the normalized lowercase email address.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 256 },
+        "role": { "type": "string", "enum": ["master_admin", "contractor"], "maxLength": 32 },
+        "contractor": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "disabled"], "maxLength": 20 },
+        "addedBy": { "type": "string", "maxLength": 120 },
+        "addedByEmail": { "type": "string", "format": "email", "maxLength": 256 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "contractor", "status", "addedBy", "createdAt", "updatedAt"]
+    },
+    "AccessSettings": {
+      "title": "AccessSettings",
+      "description": "Global access control settings managed by Master Admin (editable max users per contractor, default 5).",
+      "type": "object",
+      "properties": {
+        "maxUsersPerContractor": { "type": "number", "minimum": 1, "maximum": 100 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["maxUsersPerContractor", "updatedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles indexed by Firebase Auth UID."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrator registry indexed by Firebase Auth UID."
+    },
+    "/accessList/{emailId}": {
+      "schema": { "$ref": "#/entities/AccessListEntry" },
+      "description": "Authorised login emails mapped to master_admin or contractor role and contractor organization."
+    },
+    "/accessSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AccessSettings" },
+      "description": "Global access control settings (maxUsersPerContractor)."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectRecord" },
+      "description": "Live synced telecom site projects with milestones, daily logs, wayleave, PO/VO, and EOT history."
+    },
+    "/financePos/{poId}": {
+      "schema": { "$ref": "#/entities/FinancePoRecord" },
+      "description": "Finance Department uploaded PO records."
+    },
+    "/historyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/HistoryLogRecord" },
+      "description": "Immutable dashboard activity and history audit log."
+    },
+    "/catalogs/{catalogId}": {
+      "schema": { "$ref": "#/entities/CatalogConfig" },
+      "description": "Synced custom contractor and project type catalogs."
+    }
+  }
+}

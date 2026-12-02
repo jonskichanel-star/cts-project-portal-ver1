@@ -1,0 +1,467 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Helper Functions & Access List RBAC
+    // ===============================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && userEmail() == 'jonskichanel@gmail.com';
+    }
+
+    function accessDocPath() {
+      return /databases/$(database)/documents/accessList/$(userEmail());
+    }
+
+    function hasActiveAccess() {
+      return isVerified() &&
+        exists(accessDocPath()) &&
+        get(accessDocPath()).data.status == 'active';
+    }
+
+    function isMasterAdmin() {
+      return isBootstrappedAdmin() || (
+        hasActiveAccess() &&
+        get(accessDocPath()).data.role == 'master_admin'
+      );
+    }
+
+    function isAdmin() {
+      return isMasterAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isAuthorizedContractor(contractorName) {
+      return hasActiveAccess() &&
+        contractorName is string &&
+        contractorName.size() >= 1 &&
+        get(accessDocPath()).data.role == 'contractor' &&
+        get(accessDocPath()).data.contractor == contractorName;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 256 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidEmailId(emailId) {
+      return isValidEmail(emailId) && emailId == emailId.lower();
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field, minVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal);
+    }
+
+    function isOptionalList(data, field, maxItems) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxItems);
+    }
+
+    function isOptionalMap(data, field) {
+      return !(field in data) || data[field] is map;
+    }
+
+    // ===============================================================
+    // Entity Validators (matching firebase-blueprint.json verbatim)
+    // ===============================================================
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
+        isValidEmail(data.email) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        isOptionalString(data, 'photoURL', 500) &&
+        data.role is string && data.role in ['admin', 'member'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
+        isValidEmail(data.email) &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAccessListEntry(data, emailId) {
+      return data.keys().hasOnly([
+          'email', 'role', 'contractor', 'status', 'addedBy', 'addedByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'email', 'role', 'contractor', 'status', 'addedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidEmailId(emailId) &&
+        data.email is string && data.email == emailId &&
+        data.role is string && data.role in ['master_admin', 'contractor'] &&
+        data.contractor is string && data.contractor.size() <= 120 &&
+        (data.role != 'contractor' || data.contractor.size() >= 1) &&
+        data.status is string && data.status in ['active', 'disabled'] &&
+        data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 120 &&
+        (!('addedByEmail' in data) || isValidEmail(data.addedByEmail)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccessSettings(data, settingId) {
+      return settingId == 'global' &&
+        data.keys().hasOnly(['maxUsersPerContractor', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasAll(['maxUsersPerContractor', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.maxUsersPerContractor is number &&
+        data.maxUsersPerContractor >= 1 &&
+        data.maxUsersPerContractor <= 100 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProjectRecord(data, projectId) {
+      return isValidId(projectId) &&
+        data.keys().toSet().hasAll([
+          'id', 'ownerId', 'code', 'name', 'region', 'leadTechnician',
+          'contractor', 'clientOperator', 'startDate', 'targetEndDate',
+          'overallProgress', 'status', 'milestones', 'photos', 'recentUpdates',
+          'lastSyncAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().toSet().hasOnly([
+          'id', 'ownerId', 'code', 'name', 'description', 'dashboardDivision',
+          'projectType', 'region', 'leadTechnician', 'contractor', 'clientOperator',
+          'startDate', 'actualCompletionDate', 'targetEndDate', 'ctsRfsDate',
+          'originalCtsRfsDate', 'approvedEotRfsDate', 'eotApplications',
+          'poNumber', 'poValue', 'poDate', 'sofDate', 'poStatus', 'poProgress',
+          'poVendor', 'poRemarks', 'linkedFinancePoId', 'poDocumentName', 'poDocumentSizeBytes',
+          'voPos', 'totalPoValue', 'budget', 'overallProgress', 'status',
+          'projectStatus', 'wayleave', 'milestones', 'photos', 'handoverDocuments',
+          'recentUpdates', 'checkInOutLogs', 'coordinates', 'startCoordinates', 'endCoordinates',
+          'kmlFileName', 'kmlUploadedAt', 'kmlRoutePoints', 'kmlRoutes',
+          'kmlPlacemarks', 'kmlTotalDistanceKm',
+          'siteAddress', 'lastSyncAt', 'updatedBy', 'updatedByRole',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 100 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 60 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        (
+          data.region + data.leadTechnician + data.contractor +
+          data.clientOperator + data.startDate + data.targetEndDate + data.lastSyncAt
+        ).size() <= 600 &&
+        data.overallProgress is number && data.overallProgress >= 0 && data.overallProgress <= 100 &&
+        data.status in ['On Track', 'Delayed', 'Critical Overdue', 'Completed'] &&
+        data.get('dashboardDivision', 'cts-project') in ['cts-project', 'cts-network'] &&
+        data.milestones is map && data.milestones.size() <= 20 &&
+        data.photos is list && data.photos.size() <= 50 &&
+        data.recentUpdates is list && data.recentUpdates.size() <= 100 &&
+        data.get('checkInOutLogs', []) is list && data.get('checkInOutLogs', []).size() <= 200 &&
+        data.get('eotApplications', []) is list && data.get('eotApplications', []).size() <= 50 &&
+        data.get('voPos', []) is list && data.get('voPos', []).size() <= 50 &&
+        data.get('handoverDocuments', []) is list && data.get('handoverDocuments', []).size() <= 50 &&
+        data.get('kmlRoutePoints', []) is list && data.get('kmlRoutePoints', []).size() <= 250 &&
+        data.get('kmlRoutes', []) is list && data.get('kmlRoutes', []).size() <= 25 &&
+        data.get('kmlPlacemarks', []) is list && data.get('kmlPlacemarks', []).size() <= 50 &&
+        data.get('wayleave', {}) is map &&
+        data.get('coordinates', {}) is map &&
+        data.get('startCoordinates', {}) is map &&
+        data.get('endCoordinates', {}) is map &&
+        data.get('poDocumentSizeBytes', 0) is number && data.get('poDocumentSizeBytes', 0) >= 0 &&
+        data.get('kmlTotalDistanceKm', 0) is number && data.get('kmlTotalDistanceKm', 0) >= 0 &&
+        (
+          data.get('description', '') + data.get('projectType', '') +
+          data.get('actualCompletionDate', '') + data.get('ctsRfsDate', '') +
+          data.get('originalCtsRfsDate', '') + data.get('approvedEotRfsDate', '') +
+          data.get('projectStatus', '') + data.get('siteAddress', '') +
+          data.get('kmlFileName', '') + data.get('kmlUploadedAt', '') +
+          data.get('updatedBy', '') + data.get('updatedByRole', '')
+        ).size() <= 3500 &&
+        (
+          data.get('poNumber', '') + data.get('poValue', '') + data.get('poDate', '') +
+          data.get('sofDate', '') + data.get('poStatus', '') + data.get('poProgress', '') +
+          data.get('poVendor', '') + data.get('linkedFinancePoId', '') +
+          data.get('poDocumentName', '') + data.get('totalPoValue', '') +
+          data.get('budget', '')
+        ).size() <= 1200 &&
+        isOptionalString(data, 'poRemarks', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFinancePoRecord(data, poId) {
+      return data.keys().hasOnly([
+          'id', 'ownerId', 'poNumber', 'linkName', 'poDate', 'poTotalValue', 'rfsDate',
+          'vendor', 'remarks', 'poDocumentName', 'poDocumentSizeBytes',
+          'uploadedAt', 'uploadedBy', 'linkedProjectId', 'linkedProjectCode',
+          'linkedProjectName', 'linkedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'id', 'ownerId', 'poNumber', 'poDate', 'poTotalValue', 'rfsDate',
+          'vendor', 'uploadedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(poId) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 100 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.poNumber is string && data.poNumber.size() >= 1 && data.poNumber.size() <= 80 &&
+        isOptionalString(data, 'linkName', 250) &&
+        data.poDate is string && data.poDate.size() <= 30 &&
+        data.poTotalValue is string && data.poTotalValue.size() <= 60 &&
+        data.rfsDate is string && data.rfsDate.size() <= 30 &&
+        data.vendor is string && data.vendor.size() <= 120 &&
+        isOptionalString(data, 'remarks', 1000) &&
+        isOptionalString(data, 'poDocumentName', 200) &&
+        isOptionalNumber(data, 'poDocumentSizeBytes', 0) &&
+        data.uploadedAt is string && data.uploadedAt.size() <= 40 &&
+        isOptionalString(data, 'uploadedBy', 120) &&
+        isOptionalString(data, 'linkedProjectId', 100) &&
+        isOptionalString(data, 'linkedProjectCode', 60) &&
+        isOptionalString(data, 'linkedProjectName', 200) &&
+        isOptionalString(data, 'linkedAt', 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryLogRecord(data, logId) {
+      return data.keys().hasOnly([
+          'id', 'ownerId', 'actionType', 'dashboardRole', 'dashboardLabel',
+          'actorName', 'projectId', 'projectCode', 'projectName', 'contractor',
+          'summary', 'details', 'snapshot', 'clientTimestamp', 'createdAt'
+        ]) &&
+        data.keys().hasAll([
+          'id', 'ownerId', 'actionType', 'dashboardRole', 'dashboardLabel',
+          'actorName', 'summary', 'createdAt'
+        ]) &&
+        isValidId(logId) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 100 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.actionType is string && data.actionType in [
+          'PROJECT_CREATED', 'PROJECT_UPDATED', 'PROJECT_DELETED', 'DAILY_UPDATE',
+          'CHECK_IN_OUT_LOGGED', 'STAGE_DEADLINE_UPDATED', 'COMPLETION_DATE_UPDATED', 'WAYLEAVE_UPDATED',
+          'FINANCE_PO_UPLOADED', 'FINANCE_PO_LINKED', 'FINANCE_PO_UPDATED',
+          'FINANCE_PO_DELETED', 'EOT_SUBMITTED', 'EOT_REVIEWED',
+          'HANDOVER_UPDATED', 'CATALOG_UPDATED', 'ACCESS_LIST_UPDATED',
+          'WORKSPACE_SYNCED', 'WORKSPACE_RESET'
+        ] &&
+        data.dashboardRole is string && data.dashboardRole.size() >= 1 && data.dashboardRole.size() <= 80 &&
+        data.dashboardLabel is string && data.dashboardLabel.size() >= 1 && data.dashboardLabel.size() <= 120 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        isOptionalString(data, 'projectId', 100) &&
+        isOptionalString(data, 'projectCode', 60) &&
+        isOptionalString(data, 'projectName', 200) &&
+        isOptionalString(data, 'contractor', 120) &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        isOptionalString(data, 'details', 2000) &&
+        isOptionalMap(data, 'snapshot') &&
+        isOptionalString(data, 'clientTimestamp', 40) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCatalogConfig(data, catalogId) {
+      return data.keys().hasOnly([
+          'ownerId', 'customContractors', 'customProjectTypes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'ownerId', 'customContractors', 'customProjectTypes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(catalogId) &&
+        data.ownerId is string && data.ownerId == catalogId && data.ownerId.size() <= 128 &&
+        data.customContractors is list && data.customContractors.size() <= 100 &&
+        data.customProjectTypes is list && data.customProjectTypes.size() <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Access Control List — only master_admin can list/edit; verified user can only get their own entry on login
+    match /accessList/{emailId} {
+      allow get: if isMasterAdmin() || (isVerified() && userEmail() == emailId);
+      allow list: if isMasterAdmin();
+      allow create: if isMasterAdmin() &&
+        isValidAccessListEntry(incoming(), emailId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isMasterAdmin() &&
+        isValidAccessListEntry(incoming(), emailId) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (emailId != 'jonskichanel@gmail.com' || (incoming().role == 'master_admin' && incoming().status == 'active'));
+      allow delete: if isMasterAdmin() && emailId != 'jonskichanel@gmail.com';
+    }
+
+    // Global Access Settings (maxUsersPerContractor) — strictly Master Admin
+    match /accessSettings/{settingId} {
+      allow get: if isMasterAdmin();
+      allow list: if false;
+      allow create: if isMasterAdmin() &&
+        isValidAccessSettings(incoming(), settingId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isMasterAdmin() &&
+        isValidAccessSettings(incoming(), settingId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Private User Profiles (PII isolated & verified email bound)
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isMasterAdmin();
+      allow list: if isMasterAdmin();
+      allow create: if isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && hasActiveAccess() && incoming().role == 'member' && incoming().email.lower() == userEmail()) ||
+          isMasterAdmin()
+        );
+      allow update: if isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) &&
+            hasActiveAccess() &&
+            incoming().email.lower() == userEmail() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'updatedAt']) &&
+            incoming().role == existing().role) ||
+          isMasterAdmin()
+        );
+      allow delete: if isMasterAdmin();
+    }
+
+    // Legacy Admin Registry (Master Admin only)
+    match /admins/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isMasterAdmin();
+      allow create: if isMasterAdmin() &&
+        isValidId(userId) &&
+        isValidAdminRecord(incoming(), userId) &&
+        incoming().createdAt == request.time;
+      allow update: if isMasterAdmin() &&
+        isValidAdminRecord(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isMasterAdmin();
+    }
+
+    // Synced Telecom Projects — master_admin has full access; contractors can ONLY read/write their own contractor's projects
+    match /projects/{projectId} {
+      allow get: if isMasterAdmin() || (resource != null && isAuthorizedContractor(existing().contractor));
+      allow list: if isMasterAdmin() || isAuthorizedContractor(resource.data.contractor);
+      allow create: if isMasterAdmin() &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isValidProjectRecord(incoming(), projectId);
+      allow update: if (
+          isMasterAdmin() ||
+          (
+            isAuthorizedContractor(existing().contractor) &&
+            incoming().contractor == existing().contractor &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'overallProgress', 'status', 'projectStatus', 'actualCompletionDate',
+              'milestones', 'photos', 'handoverDocuments', 'recentUpdates', 'checkInOutLogs',
+              'eotApplications', 'lastSyncAt', 'updatedBy', 'updatedByRole', 'updatedAt'
+            ])
+          )
+        ) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isValidProjectRecord(incoming(), projectId);
+      allow delete: if isMasterAdmin();
+    }
+
+    // Finance Uploaded Purchase Orders — Master Admin only (contractors cannot read/write Finance POs)
+    match /financePos/{poId} {
+      allow get: if isMasterAdmin();
+      allow list: if isMasterAdmin();
+      allow create: if isMasterAdmin() &&
+        isValidFinancePoRecord(incoming(), poId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isMasterAdmin() &&
+        isValidFinancePoRecord(incoming(), poId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isMasterAdmin();
+    }
+
+    // Immutable Dashboard History & Audit Trail — master_admin full access; contractors scoped strictly to their own contractor
+    match /historyLogs/{logId} {
+      allow get: if isMasterAdmin() || (resource != null && 'contractor' in existing() && isAuthorizedContractor(existing().contractor));
+      allow list: if isMasterAdmin() || isAuthorizedContractor(resource.data.contractor);
+      allow create: if isValidHistoryLogRecord(incoming(), logId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (isMasterAdmin() || isAuthorizedContractor(incoming().contractor));
+      allow update: if false;
+      allow delete: if isMasterAdmin();
+    }
+
+    // Custom Contractors & Project Types Catalog — Master Admin only
+    match /catalogs/{catalogId} {
+      allow get: if isMasterAdmin();
+      allow list: if isMasterAdmin();
+      allow create: if isMasterAdmin() &&
+        isOwner(catalogId) &&
+        isValidCatalogConfig(incoming(), catalogId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isMasterAdmin() &&
+        isValidCatalogConfig(incoming(), catalogId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isMasterAdmin();
+    }
+
+    // Global Catch-All Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

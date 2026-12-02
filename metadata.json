@@ -1,0 +1,7 @@
+{
+  "name": "KKOM PROTECTION LIVE MONITOR",
+  "description": "Daily live telecommunication project monitoring for contractors across Sabah districts with milestone tracking, photo uploads, deadline alert triggers, offline auto-sync, and interactive charts.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
