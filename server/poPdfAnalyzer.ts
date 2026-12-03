@@ -38,7 +38,7 @@ const MONTH_MAP: Record<string, string> = {
 };
 
 function createGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
     throw new Error(
       'GEMINI_API_KEY is not configured on the server. Please check Settings > Secrets or Netlify Environment Variables.'
@@ -141,10 +141,10 @@ function parsePoFieldsFromPlainText(
   let poNumber = '';
   const poPatterns = [
     /(?:Purchase\s+Order|P\.?\s*O\.?)\s*(?:No\.?|Number|#|Ref\.?)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-_\.]{2,40})/i,
-    /(?:Order\s+(?:No\.?|Number|#))\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-_\.]{2,40})/i,
-    /(?:Purchase\s+Order|P\.?\s*O\.?)\s*(?:No\.?|Number|#)\s*\n\s*([A-Z0-9][A-Z0-9\/\-_\.]{2,40})/i,
+    /(?:Order|Doc(?:ument)?)\s*(?:No\.?|Number|#|Ref\.?)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-_\.]{2,40})/i,
+    /(?:Purchase\s+Order|P\.?\s*O\.?)\s*(?:No\.?|Number|#|Ref\.?)\s*\n\s*([A-Z0-9][A-Z0-9\/\-_\.]{2,40})/i,
+    /\b(CTS[\-\/]PO[\-\/][A-Z0-9\-\/]{2,32})\b/i,
     /\b(PO[\-\/][A-Z0-9\-\/]{3,32})\b/i,
-    /\b(CTS\/PO\/[A-Z0-9\-\/]{2,32})\b/i,
     /\b(45\d{8})\b/
   ];
   for (const regex of poPatterns) {
@@ -162,11 +162,11 @@ function parsePoFieldsFromPlainText(
   let poDate = '';
   const poDatePatterns = [
     new RegExp(
-      `(?:Purchase\\s+Order|P\\.?\\s*O\\.?|Order|Issue|Document)\\s*Date\\s*[:\\-]?\\s*(${datePatternStr})`,
+      `(?:Purchase\\s+Order|P\\.?\\s*O\\.?|Order|Issued?|Document)\\s*Date\\s*[:\\-]?\\s*(${datePatternStr})`,
       'i'
     ),
     new RegExp(
-      `(?:Purchase\\s+Order|P\\.?\\s*O\\.?|Order|Issue|Document)\\s*Date\\s*\\n\\s*(${datePatternStr})`,
+      `(?:Purchase\\s+Order|P\\.?\\s*O\\.?|Order|Issued?|Document)\\s*Date\\s*\\n\\s*(${datePatternStr})`,
       'i'
     ),
     new RegExp(`(?:^|\\n)\\s*Date\\s*[:\\-]\\s*(${datePatternStr})`, 'i')
@@ -212,17 +212,19 @@ function parsePoFieldsFromPlainText(
   // 4. PO Total Value
   let poTotalValue = '';
   const totalPatterns = [
-    /(?:Grand\s+Total|Net\s+Total|Total\s+(?:PO\s+)?(?:Value|Amount|Payable|Price|Cost|Sum|Incl\.?\s*(?:SST|Tax|GST))|P\.?\s*O\.?\s*(?:Total\s+)?(?:Value|Amount))\s*[:\-]?\s*(RM|MYR|USD|SGD)?\s*([\d,]+(?:\.\d{1,2})?)/i,
-    /(?:Grand\s+Total|Net\s+Total|Total\s+(?:Value|Amount|Payable)|Total)\s*[:\-]?\s*(RM|MYR|USD|SGD)\s*([\d,]+(?:\.\d{1,2})?)/i,
-    /(?:Grand\s+Total|Net\s+Total|Total\s+(?:Value|Amount)|Total)\s*\n\s*(RM|MYR|USD|SGD)?\s*([\d,]+(?:\.\d{1,2})?)/i
+    /(?:Grand\s+Total|Net\s+Total|Total\s+(?:PO\s+)?(?:Value|Amount|Payable|Price|Cost|Sum|Incl\.?\s*(?:SST|Tax|GST))|P\.?\s*O\.?\s*(?:Total\s+)?(?:Value|Amount))\s*(?:\(\s*(RM|MYR|USD|SGD)\s*\))?\s*[:\-]?\s*(RM|MYR|USD|SGD)?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /(?:Grand\s+Total|Net\s+Total|Total\s+(?:Value|Amount|Payable)|Total)\s*[:\-]?\s*\(?(RM|MYR|USD|SGD)\)?\s*[:\-]?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /(?:Grand\s+Total|Net\s+Total|Total\s+(?:Value|Amount)|Total)\s*\n\s*\(?(RM|MYR|USD|SGD)?\)?\s*([\d,]+(?:\.\d{1,2})?)/i
   ];
   for (const regex of totalPatterns) {
     const match = joinedText.match(regex);
-    if (match?.[2]) {
-      const numeric = parseFloat(match[2].replace(/,/g, ''));
+    const amountRaw = match?.[3] || match?.[2];
+    const currencyRaw = match?.[3] ? match[1] || match[2] : match?.[1];
+    if (amountRaw) {
+      const numeric = parseFloat(amountRaw.replace(/,/g, ''));
       if (Number.isFinite(numeric) && numeric > 0) {
         const currency =
-          (match[1] || 'RM').toUpperCase() === 'MYR' ? 'RM' : (match[1] || 'RM').toUpperCase();
+          (currencyRaw || 'RM').toUpperCase() === 'MYR' ? 'RM' : (currencyRaw || 'RM').toUpperCase();
         poTotalValue = `${currency} ${numeric.toLocaleString('en-MY', {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2
@@ -252,8 +254,8 @@ function parsePoFieldsFromPlainText(
   let vendor = '';
   const vendorPatterns = [
     /(?:Vendor|Supplier|Contractor)(?:\s+Name)?\s*[:\-]\s*([^\n]{2,90})/i,
-    /(?:Issued\s+To|To)\s*[:\-]\s*([^\n]{2,90})/i,
-    /(?:Vendor|Supplier|Contractor)(?:\s+Name)?\s*\n\s*([^\n]{2,90})/i
+    /(?:Issued\s+To|To|Messrs\.?|M\/S)\s*[:\-]?\s*([^\n]{2,90})/i,
+    /(?:Vendor|Supplier|Contractor|Messrs\.?|M\/S)(?:\s+Name)?\s*\n\s*([^\n]{2,90})/i
   ];
   for (const regex of vendorPatterns) {
     const match = joinedText.match(regex);
@@ -357,20 +359,43 @@ function safeParseExtractedJson(rawText: string): Partial<ExtractedPoFields> {
   }
 }
 
+const unavailableModels = new Set<string>();
+
+function sanitizeShortErrorHint(raw: string): string {
+  const cleaned = raw
+    .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[redacted]')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const statusMatch = cleaned.match(/"status"\s*:\s*"([A-Z_]+)"/) || cleaned.match(/\b(400|401|403|404|429|500|502|503|504)\b/);
+  if (statusMatch?.[1]) {
+    return statusMatch[1];
+  }
+  return cleaned.slice(0, 60);
+}
+
 function formatFriendlyGeminiError(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err ?? '');
+  const lower = raw.toLowerCase();
+
   if (raw.includes('GEMINI_API_KEY is not configured')) {
     return {
       status: 500,
       message:
-        'Gemini API key is not configured on the server. Please check Settings > Secrets (or Netlify Environment Variables).'
+        'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets or Netlify Environment Variables.'
     };
   }
-  if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
+  if (
+    raw.includes('API_KEY_INVALID') ||
+    raw.includes('PERMISSION_DENIED') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key') ||
+    raw.includes('403')
+  ) {
     return {
       status: 403,
       message:
-        'Gemini API key permission error. Please verify your API key in Settings > Secrets, or enter the PO details manually.'
+        'Gemini API key is invalid or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets (or Netlify Environment Variables), or enter the PO details manually.'
     };
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
@@ -380,10 +405,44 @@ function formatFriendlyGeminiError(err: unknown): { status: number; message: str
         'Daily free-tier Gemini API quota reached for PDF auto-analysis. You can upgrade to a billing-enabled API key in Settings > Secrets for higher quota, or fill in the PO fields manually below.'
     };
   }
+  if (raw.includes('NOT_FOUND') || raw.includes('404')) {
+    return {
+      status: 404,
+      message:
+        'Gemini model unavailable for this API key (404). Please verify your Gemini API key access or fill in the PO details manually.'
+    };
+  }
+  if (
+    raw.includes('INVALID_ARGUMENT') ||
+    raw.includes('400') ||
+    lower.includes('document has no pages') ||
+    lower.includes('password')
+  ) {
+    return {
+      status: 400,
+      message:
+        'This PDF could not be read by Gemini AI (400). Please make sure the PDF is not password-protected or corrupted, or fill in the PO details manually.'
+    };
+  }
+  if (
+    raw.includes('503') ||
+    raw.includes('504') ||
+    raw.includes('UNAVAILABLE') ||
+    lower.includes('timeout') ||
+    lower.includes('fetch failed')
+  ) {
+    return {
+      status: 503,
+      message:
+        'Gemini AI service temporarily timed out or was unavailable. Please click Retry in a moment, or fill in the PO details manually.'
+    };
+  }
+  const hint = sanitizeShortErrorHint(raw);
   return {
     status: 500,
-    message:
-      'Unable to extract fields automatically from this PDF. Please verify the file is a readable PDF or fill in the PO details manually.'
+    message: hint
+      ? `Unable to extract fields automatically from this PDF (${hint}). Please verify the file is a readable, unencrypted PDF or fill in the PO details manually.`
+      : 'Unable to extract fields automatically from this PDF. Please verify the file is a readable, unencrypted PDF or fill in the PO details manually.'
   };
 }
 
@@ -401,8 +460,8 @@ async function analyzePoPdfWithRetry(
 
   const prompt = [
     'You are a Finance Purchase Order (PO) document extraction assistant for a Malaysian telecommunications company (CTS / Celcom Timur Sabah).',
-    'Analyze the attached Purchase Order PDF document carefully and extract ONLY the exact values for these 5 required fields:',
-    '1. poNumber: The Purchase Order Number (e.g., PO-2026-1234, 4500012345, CTS/PO/...).',
+    'Analyze the attached Purchase Order PDF document (including scanned images, stamps, or tables) carefully and extract ONLY the exact values for these 5 required fields:',
+    '1. poNumber: The Purchase Order Number (e.g., CTS-PO-26-04-058, PO-2026-1234, 4500012345, CTS/PO/...).',
     '2. poDate: The Purchase Order Date / Issue Date / Document Date in strictly YYYY-MM-DD format.',
     '3. poTotalValue: The Purchase Order Total Value / Grand Total / Net Total (including SST/tax if grand total is shown). Include currency symbol like "RM 250,000.00" or numeric amount.',
     '4. deliveryOrRfsDate: The Delivery Date, RFS Date, Required Delivery Date, Target Completion Date, or Required By Date in strictly YYYY-MM-DD format.',
@@ -454,15 +513,31 @@ async function analyzePoPdfWithRetry(
     ]
   };
 
-  const modelCandidates: Array<{ model: string; useLowThinking: boolean }> = [
-    { model: 'gemini-3.1-flash-lite', useLowThinking: false },
-    { model: 'gemini-4-hydrogen', useLowThinking: true }
-  ];
+  // On Netlify external deployments, prioritize public GA Gemini 2.5 multimodal models first
+  // so scanned PDFs extract in ~2-3s without wasting serverless timeout on 404 preview aliases.
+  // Inside AI Studio / Cloud Run, prioritize Gemini 4 Hydrogen and Gemini 3.1 Flash Lite first.
+  const isNetlify = process.env.NETLIFY === 'true' || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const allCandidates: Array<{ model: string; useLowThinking: boolean }> = isNetlify
+    ? [
+        { model: 'gemini-2.5-flash', useLowThinking: false },
+        { model: 'gemini-2.5-flash-lite', useLowThinking: false },
+        { model: 'gemini-4-hydrogen', useLowThinking: true },
+        { model: 'gemini-3.1-flash-lite', useLowThinking: false }
+      ]
+    : [
+        { model: 'gemini-4-hydrogen', useLowThinking: true },
+        { model: 'gemini-3.1-flash-lite', useLowThinking: false },
+        { model: 'gemini-2.5-flash', useLowThinking: false },
+        { model: 'gemini-2.5-flash-lite', useLowThinking: false }
+      ];
+
+  const filteredCandidates = allCandidates.filter((c) => !unavailableModels.has(c.model));
+  const modelCandidates = filteredCandidates.length > 0 ? filteredCandidates : allCandidates;
 
   let lastError: unknown = null;
 
   for (const candidate of modelCandidates) {
-    const maxAttempts = 2;
+    const maxAttempts = isNetlify ? 1 : 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
         const response = await ai.models.generateContent({
@@ -503,22 +578,37 @@ async function analyzePoPdfWithRetry(
       } catch (err) {
         lastError = err;
         const errMsg = err instanceof Error ? err.message : String(err);
+        const isAuthError =
+          errMsg.includes('API_KEY_INVALID') ||
+          errMsg.includes('PERMISSION_DENIED') ||
+          errMsg.toLowerCase().includes('api key not valid') ||
+          errMsg.toLowerCase().includes('invalid api key') ||
+          errMsg.includes('403');
+        if (isAuthError) {
+          throw err;
+        }
+
+        const isModelNotFound = errMsg.includes('404') || errMsg.includes('NOT_FOUND');
+        if (isModelNotFound) {
+          unavailableModels.add(candidate.model);
+        }
+
         const isTransient =
           errMsg.includes('503') ||
           errMsg.includes('500') ||
           errMsg.includes('UNAVAILABLE') ||
           errMsg.includes('ECONNRESET');
-        const isQuotaOrModelError =
+        const isFallbackableModelError =
           errMsg.includes('429') ||
           errMsg.includes('RESOURCE_EXHAUSTED') ||
-          errMsg.includes('404') ||
-          errMsg.includes('NOT_FOUND');
+          isModelNotFound ||
+          (candidate.useLowThinking && errMsg.includes('400'));
 
         if (attempt < maxAttempts && isTransient) {
-          await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+          await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
           continue;
         }
-        if (isQuotaOrModelError || isTransient) {
+        if (isFallbackableModelError || isTransient) {
           break;
         }
         throw err;

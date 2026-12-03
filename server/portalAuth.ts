@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import firebaseConfig from '../firebase-applet-config.json';
+import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
 
 const BOOTSTRAPPED_ADMIN_EMAIL = 'jonskichanel@gmail.com';
 
