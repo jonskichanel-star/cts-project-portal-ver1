@@ -29,6 +29,7 @@ import {
 import type { User } from 'firebase/auth';
 import { QueuedOfflineAction, WorkStageAlert } from '../types';
 import type { AuthSession } from '../utils/auth';
+import { getContractorTheme } from '../data/contractors';
 
 export type DashboardRole =
   | 'cts-admin'
@@ -160,6 +161,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const criticalAlertsCount = alerts.filter((a) => a.severity === 'critical').length;
   const majorAlertsCount = alerts.filter((a) => a.severity === 'warning').length;
   const activeContractorOrg = getContractorFromRole(dashboardRole);
+  const activeContractorTheme = activeContractorOrg ? getContractorTheme(activeContractorOrg) : null;
   const isCtsAdmin = dashboardRole === 'cts-admin';
   const isCtsNetworkAdmin = dashboardRole === 'cts-network-admin';
   const isContractorOrgPortal = Boolean(activeContractorOrg);
@@ -265,7 +267,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                   className="w-full h-full object-contain"
                 />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex items-center gap-2">
+                {activeContractorTheme && (
+                  <span
+                    aria-hidden="true"
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-white/30 ${activeContractorTheme.dotClass}`}
+                  />
+                )}
                 <h1 className="text-[15px] sm:text-[17px] font-semibold text-white tracking-tight truncate">
                   {activeDashboardTitle}
                 </h1>
@@ -862,12 +870,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                   aria-expanded={isContractorMenuOpen}
                   aria-haspopup="menu"
                   className={`inline-flex items-center gap-2 h-9 px-3 rounded-xl border text-xs font-medium transition-all duration-150 whitespace-nowrap cursor-pointer ${
-                    activeContractorOrg
-                      ? 'bg-[#14B8A6]/18 border-[#14B8A6]/55 text-white'
+                    activeContractorTheme
+                      ? activeContractorTheme.navActiveClass
                       : 'bg-white/6 hover:bg-white/12 border-white/15 text-white/85 hover:text-white'
                   }`}
                 >
-                  <Building2 className="w-3.5 h-3.5 text-[#14B8A6] shrink-0" />
+                  {activeContractorTheme ? (
+                    <span
+                      aria-hidden="true"
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${activeContractorTheme.dotClass}`}
+                    />
+                  ) : (
+                    <Building2 className="w-3.5 h-3.5 text-[#14B8A6] shrink-0" />
+                  )}
                   <span className="max-w-[140px] truncate">
                     {activeContractorOrg ? activeContractorOrg : 'Contractor Portals'}
                   </span>
@@ -897,6 +912,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
                       {contractors.map((org) => {
                         const isOrgActive = activeContractorOrg === org;
+                        const orgTheme = getContractorTheme(org);
                         const siteCount = contractorSiteCounts[org] ?? 0;
                         const slug = org.toLowerCase().replace(/[^a-z0-9]+/g, '-');
                         return (
@@ -910,15 +926,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                             }}
                             className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs transition-colors duration-150 cursor-pointer ${
                               isOrgActive
-                                ? 'bg-[#14B8A6]/20 text-white font-semibold border border-[#14B8A6]/45'
+                                ? `${orgTheme.navActiveClass} font-semibold border`
                                 : 'text-white/85 hover:bg-white/10 hover:text-white border border-transparent'
                             }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">
-                              <HardHat
-                                className={`w-3.5 h-3.5 shrink-0 ${
-                                  isOrgActive ? 'text-[#14B8A6]' : 'text-white/55'
-                                }`}
+                              <span
+                                aria-hidden="true"
+                                className={`w-2.5 h-2.5 rounded-full shrink-0 ${orgTheme.dotClass}`}
                               />
                               <span className="truncate">{org}</span>
                             </span>
@@ -926,7 +941,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                               <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-medium text-white/80 tabular-nums">
                                 {siteCount} {siteCount === 1 ? 'site' : 'sites'}
                               </span>
-                              {isOrgActive && <Check className="w-3.5 h-3.5 text-[#14B8A6]" />}
+                              {isOrgActive && <Check className={`w-3.5 h-3.5 ${orgTheme.loginAccentTextClass}`} />}
                             </span>
                           </button>
                         );

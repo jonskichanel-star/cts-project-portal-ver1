@@ -7,7 +7,7 @@ import {
   WeatherOption
 } from '../types';
 import { MILESTONE_STAGES, getProjectMilestoneStages, evaluateRfsAlertForProject, evaluateProjectAlerts } from '../utils/alertEngine';
-import { CONTRACTOR_CHOICES, getContractorBadgeClass, addCustomContractor, isSameContractor } from '../data/contractors';
+import { CONTRACTOR_CHOICES, getContractorBadgeClass, getContractorTheme, addCustomContractor, isSameContractor } from '../data/contractors';
 import { getProjectTypeMeta, getAllProjectTypes } from '../data/projectTypes';
 import { ALL_SABAH_DISTRICTS } from '../data/sabahDistricts';
 import { PROJECT_STATUS_METAS, CONTRACTOR_PROJECT_STATUS_OPTIONS } from '../data/projectStatus';
@@ -462,10 +462,19 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
     setActiveKpiCard((prev) => (prev === key ? null : key));
   };
 
+  const activePortalTheme =
+    effectiveContractor !== 'ALL' ? getContractorTheme(effectiveContractor) : null;
+
   return (
     <div className="space-y-6">
       {/* Contractor Admin Workspace Header */}
-      <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 rounded-2xl p-5 text-white shadow-md border border-amber-500/40">
+      <div
+        className={`bg-gradient-to-r ${
+          activePortalTheme
+            ? activePortalTheme.bannerClass
+            : 'from-amber-600 via-orange-600 to-amber-700 border-amber-500/40'
+        } rounded-2xl p-5 text-white shadow-md border`}
+      >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
             <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white p-1.5 shadow-md border border-white/80 flex items-center justify-center shrink-0">
@@ -482,7 +491,7 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                   <span>{lockedContractor ? `${lockedContractor} Contractor Dashboard` : 'Contractor Organization Dashboard'}</span>
                 </span>
                 {lockedContractor && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-950/35 text-amber-100 border border-white/20">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-950/35 text-white/95 border border-white/20">
                     <Lock className="w-3 h-3" />
                     <span>{lockedContractor} Sites Only</span>
                   </span>
@@ -499,7 +508,7 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                   ? `${lockedContractor} — Field Progress & Work Milestone Update Portal`
                   : 'Field Progress & Work Milestone Update Portal'}
               </h2>
-              <p className="text-xs text-amber-50 max-w-2xl">
+              <p className={`text-xs max-w-2xl ${activePortalTheme ? activePortalTheme.bannerSubtextClass : 'text-amber-50'}`}>
                 {lockedContractor
                   ? `Dedicated dashboard for ${lockedContractor}. Only ${lockedContractor} assigned sites/projects are displayed and editable here.`
                   : 'Click any summary card at the top to inspect site details, filter by project type and Sabah district, update project milestones or handover documents, and review monthly completion vs. CTS Target RFS below.'}
@@ -522,9 +531,11 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
               type="button"
               onClick={() => visibleProjects[0] && onOpenDailyUpdate(visibleProjects[0])}
               disabled={visibleProjects.length === 0}
-              className="px-4 py-2.5 rounded-xl bg-white text-amber-800 hover:bg-amber-50 disabled:opacity-50 text-xs font-extrabold shadow-sm transition-colors flex items-center gap-1.5"
+              className={`px-4 py-2.5 rounded-xl bg-white disabled:opacity-50 text-xs font-extrabold shadow-sm transition-colors flex items-center gap-1.5 ${
+                activePortalTheme ? activePortalTheme.bannerActionClass : 'text-amber-800 hover:bg-amber-50'
+              }`}
             >
-              <PlusCircle className="w-4 h-4 text-amber-600" />
+              <PlusCircle className={`w-4 h-4 ${activePortalTheme ? activePortalTheme.iconClass : 'text-amber-600'}`} />
               <span>Log Site Daily Update</span>
             </button>
           </div>
@@ -534,7 +545,7 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
         {!lockedContractor && (
         <>
         <div className="mt-4 pt-4 border-t border-white/20 flex items-center gap-2 flex-wrap">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-100 flex items-center gap-1 mr-1">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-white/85 flex items-center gap-1 mr-1">
             <Building2 className="w-3.5 h-3.5" />
             <span>Contractor Org:</span>
           </span>
@@ -544,7 +555,7 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
             onClick={() => onChangeContractor('ALL')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
               selectedContractor === 'ALL'
-                ? 'bg-white text-amber-900 shadow-xs'
+                ? 'bg-white text-slate-900 shadow-xs'
                 : 'bg-white/10 text-white hover:bg-white/20 border border-white/15'
             }`}
           >
@@ -554,19 +565,24 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
           {contractorOptions.map((org) => {
             const count = projects.filter((p) => p.contractor === org).length;
             const isActive = selectedContractor === org;
+            const orgTheme = getContractorTheme(org);
             return (
               <button
                 key={org}
                 id={`btn-contractor-org-${org.toLowerCase().replace(/\s+/g, '-')}`}
                 type="button"
                 onClick={() => onChangeContractor(org)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                   isActive
-                    ? 'bg-white text-amber-900 shadow-xs'
+                    ? 'bg-white text-slate-900 shadow-xs'
                     : 'bg-white/10 text-white hover:bg-white/20 border border-white/15'
                 }`}
               >
-                {org} ({count})
+                <span
+                  aria-hidden="true"
+                  className={`w-2 h-2 rounded-full shrink-0 ${orgTheme.dotClass} ${isActive ? '' : 'ring-1 ring-white/70'}`}
+                />
+                <span>{org} ({count})</span>
               </button>
             );
           })}
@@ -622,15 +638,32 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
             id="card-contractor-kpi-assigned"
             type="button"
             onClick={() => toggleKpiCard('assigned')}
-            className={`text-left bg-white rounded-xl border p-4 shadow-xs transition-all hover:shadow-md hover:border-slate-400 cursor-pointer ${
-              activeKpiCard === 'assigned' ? 'border-slate-900 ring-2 ring-slate-200' : 'border-slate-200'
+            className={`relative overflow-hidden text-left bg-white rounded-xl border p-4 shadow-xs transition-all hover:shadow-md cursor-pointer ${
+              activePortalTheme ? activePortalTheme.hoverBorderClass : 'hover:border-slate-400'
+            } ${
+              activeKpiCard === 'assigned'
+                ? activePortalTheme
+                  ? activePortalTheme.highlightBorderClass
+                  : 'border-slate-900 ring-2 ring-slate-200'
+                : 'border-slate-200'
             }`}
           >
+            {activePortalTheme && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-0 top-0 h-[3px]"
+                style={{ backgroundColor: activePortalTheme.hex }}
+              />
+            )}
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Assigned Sites
               </span>
-              <span className="text-[10px] font-bold text-blue-600 flex items-center gap-0.5">
+              <span
+                className={`text-[10px] font-bold flex items-center gap-0.5 ${
+                  activePortalTheme ? activePortalTheme.iconClass : 'text-blue-600'
+                }`}
+              >
                 <span>{activeKpiCard === 'assigned' ? 'Hide Detail' : 'View Detail'}</span>
                 <ArrowUpRight className="w-3 h-3" />
               </span>
@@ -647,21 +680,40 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
             id="card-contractor-kpi-active"
             type="button"
             onClick={() => toggleKpiCard('active')}
-            className={`text-left bg-white rounded-xl border p-4 shadow-xs transition-all hover:shadow-md hover:border-amber-400 cursor-pointer ${
-              activeKpiCard === 'active' ? 'border-amber-600 ring-2 ring-amber-200' : 'border-slate-200'
+            className={`text-left bg-white rounded-xl border p-4 shadow-xs transition-all hover:shadow-md cursor-pointer ${
+              activePortalTheme ? activePortalTheme.hoverBorderClass : 'hover:border-amber-400'
+            } ${
+              activeKpiCard === 'active'
+                ? activePortalTheme
+                  ? activePortalTheme.highlightBorderClass
+                  : 'border-amber-600 ring-2 ring-amber-200'
+                : 'border-slate-200'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600">
+              <span
+                className={`text-[11px] font-bold uppercase tracking-wider ${
+                  activePortalTheme ? activePortalTheme.iconClass : 'text-amber-600'
+                }`}
+              >
                 Active / Needs Update
               </span>
-              <span className="text-[10px] font-bold text-amber-700 flex items-center gap-0.5">
+              <span
+                className={`text-[10px] font-bold flex items-center gap-0.5 ${
+                  activePortalTheme ? activePortalTheme.iconClass : 'text-amber-700'
+                }`}
+              >
                 <span>{activeKpiCard === 'active' ? 'Hide Detail' : 'View Detail'}</span>
                 <ArrowUpRight className="w-3 h-3" />
               </span>
             </div>
             <div className="mt-1.5 flex items-baseline justify-between">
-              <span className="text-2xl font-black text-amber-700">{summaryStats.pendingSitesCount}</span>
+              <span
+                className="text-2xl font-black"
+                style={activePortalTheme ? { color: activePortalTheme.hexDark } : undefined}
+              >
+                {summaryStats.pendingSitesCount}
+              </span>
               <span className="text-xs font-semibold text-slate-500">In progress</span>
             </div>
           </button>
@@ -1938,7 +1990,7 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
           className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between cursor-pointer hover:bg-slate-100/70 transition-colors"
         >
           <div className="flex items-center gap-2.5">
-            <BarChart3 className="w-4 h-4 text-amber-600" />
+            <BarChart3 className={`w-4 h-4 ${activePortalTheme ? activePortalTheme.iconClass : 'text-amber-600'}`} />
             <div>
               <h3 className="text-sm font-bold text-slate-900">
                 Per Month: Total Actual Completion vs. CTS Target RFS ({effectiveContractor === 'ALL' ? 'All Contractors' : effectiveContractor})
@@ -1981,7 +2033,7 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                   <Bar
                     dataKey="actualCompletionCount"
                     name="Total Actual Completion"
-                    fill="#059669"
+                    fill={activePortalTheme ? activePortalTheme.hex : '#059669'}
                     radius={[4, 4, 0, 0]}
                     maxBarSize={36}
                   >
@@ -1989,13 +2041,17 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                       dataKey="actualCompletionCount"
                       position="top"
                       formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
-                      style={{ fill: '#047857', fontSize: 11, fontWeight: 800 }}
+                      style={{
+                        fill: activePortalTheme ? activePortalTheme.hexDark : '#047857',
+                        fontSize: 11,
+                        fontWeight: 800
+                      }}
                     />
                   </Bar>
                   <Bar
                     dataKey="ctsTargetRfsCount"
                     name="CTS Target RFS"
-                    fill="#2563eb"
+                    fill={activePortalTheme ? activePortalTheme.hexLight : '#2563eb'}
                     radius={[4, 4, 0, 0]}
                     maxBarSize={36}
                   >
@@ -2003,7 +2059,11 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                       dataKey="ctsTargetRfsCount"
                       position="top"
                       formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
-                      style={{ fill: '#1d4ed8', fontSize: 11, fontWeight: 800 }}
+                      style={{
+                        fill: activePortalTheme ? activePortalTheme.hex : '#1d4ed8',
+                        fontSize: 11,
+                        fontWeight: 800
+                      }}
                     />
                   </Bar>
                 </BarChart>

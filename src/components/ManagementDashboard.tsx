@@ -34,7 +34,7 @@ import {
 } from 'recharts';
 import { TelecomProject } from '../types';
 import { getProjectTypeMeta } from '../data/projectTypes';
-import { getContractorBadgeClass } from '../data/contractors';
+import { getContractorBadgeClass, getContractorTheme } from '../data/contractors';
 import { PROJECT_STATUS_OPTIONS, PROJECT_STATUS_METAS } from '../data/projectStatus';
 import { computeFleetPoIssuanceSummary, computeProjectPoSummary, formatRmCurrency } from '../utils/poUtils';
 import { evaluateProjectAlerts, evaluateRfsAlertForProject, MILESTONE_STAGES } from '../utils/alertEngine';
@@ -765,34 +765,50 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                     }}
                   />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Bar
-                    dataKey="actualCompCount"
-                    name="Total Actual Completion"
-                    fill="#10b981"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={36}
-                  >
-                    <LabelList
-                      dataKey="actualCompCount"
-                      position="top"
-                      formatter={(v: any) => (Number(v) > 0 ? String(v) : '')}
-                      style={{ fill: '#047857', fontSize: 11, fontWeight: 700 }}
-                    />
-                  </Bar>
-                  <Bar
-                    dataKey="ctsRfsCount"
-                    name="CTS Target RFS"
-                    fill="#2563eb"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={36}
-                  >
-                    <LabelList
-                      dataKey="ctsRfsCount"
-                      position="top"
-                      formatter={(v: any) => (Number(v) > 0 ? String(v) : '')}
-                      style={{ fill: '#1d4ed8', fontSize: 11, fontWeight: 700 }}
-                    />
-                  </Bar>
+                  {(() => {
+                    const activeCTheme =
+                      contractorFilter !== 'ALL' ? getContractorTheme(contractorFilter) : null;
+                    return (
+                      <>
+                        <Bar
+                          dataKey="actualCompCount"
+                          name="Total Actual Completion"
+                          fill={activeCTheme ? activeCTheme.hex : '#10b981'}
+                          radius={[4, 4, 0, 0]}
+                          maxBarSize={36}
+                        >
+                          <LabelList
+                            dataKey="actualCompCount"
+                            position="top"
+                            formatter={(v: any) => (Number(v) > 0 ? String(v) : '')}
+                            style={{
+                              fill: activeCTheme ? activeCTheme.hexDark : '#047857',
+                              fontSize: 11,
+                              fontWeight: 700
+                            }}
+                          />
+                        </Bar>
+                        <Bar
+                          dataKey="ctsRfsCount"
+                          name="CTS Target RFS"
+                          fill={activeCTheme ? activeCTheme.hexLight : '#2563eb'}
+                          radius={[4, 4, 0, 0]}
+                          maxBarSize={36}
+                        >
+                          <LabelList
+                            dataKey="ctsRfsCount"
+                            position="top"
+                            formatter={(v: any) => (Number(v) > 0 ? String(v) : '')}
+                            style={{
+                              fill: activeCTheme ? activeCTheme.hex : '#1d4ed8',
+                              fontSize: 11,
+                              fontWeight: 700
+                            }}
+                          />
+                        </Bar>
+                      </>
+                    );
+                  })()}
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -881,15 +897,27 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {contractorScorecard.map((c) => (
+                {contractorScorecard.map((c) => {
+                  const cTheme = getContractorTheme(c.name);
+                  const isRowSelected = contractorFilter === c.name;
+                  return (
                   <tr
                     key={c.name}
-                    onClick={() => setContractorFilter(contractorFilter === c.name ? 'ALL' : c.name)}
+                    onClick={() => setContractorFilter(isRowSelected ? 'ALL' : c.name)}
+                    style={
+                      isRowSelected
+                        ? {
+                            backgroundColor: cTheme.hexSoft,
+                            boxShadow: `inset 4px 0 0 0 ${cTheme.hex}`
+                          }
+                        : undefined
+                    }
                     className="hover:bg-slate-50 cursor-pointer transition-colors"
                   >
                     <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${getContractorBadgeClass(c.name)}`}>
-                        {c.name}
+                      <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-bold border ${getContractorBadgeClass(c.name)}`}>
+                        <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${cTheme.dotClass}`} />
+                        <span>{c.name}</span>
                       </span>
                     </td>
                     <td className="py-3 px-3 text-center font-bold text-slate-800">{c.count}</td>
@@ -897,10 +925,8 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                       <div className="flex items-center gap-2">
                         <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${
-                              c.avgProgress >= 75 ? 'bg-emerald-500' : c.avgProgress >= 40 ? 'bg-blue-600' : 'bg-amber-500'
-                            }`}
-                            style={{ width: `${c.avgProgress}%` }}
+                            className="h-full rounded-full transition-all"
+                            style={{ width: `${c.avgProgress}%`, backgroundColor: cTheme.hex }}
                           />
                         </div>
                         <span className="font-bold text-slate-900 w-9 text-right">{c.avgProgress}%</span>
@@ -937,7 +963,8 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                       {formatRmCurrency(c.totalPoIssuance)}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

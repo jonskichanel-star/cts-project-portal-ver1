@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { FilterState, GroupByOption, ProjectStatusChoice } from '../types';
 import { PROJECT_TYPES_LIST, addCustomProjectType, derivePrefixFromTypeName } from '../data/projectTypes';
-import { CONTRACTOR_CHOICES, addCustomContractor } from '../data/contractors';
+import { CONTRACTOR_CHOICES, addCustomContractor, getContractorBadgeClass, getContractorTheme } from '../data/contractors';
 import { PROJECT_STATUS_OPTIONS } from '../data/projectStatus';
 
 interface ProjectFiltersProps {
@@ -560,13 +560,20 @@ export const ProjectFilters: React.FC<ProjectFiltersProps> = ({
           )}
 
           {filters.contractor && (
-            <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full border border-slate-200 font-medium text-[11px]">
-              <Building2 className="w-3 h-3" />
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border font-semibold text-[11px] ${getContractorBadgeClass(
+                filters.contractor
+              )}`}
+            >
+              <span
+                aria-hidden="true"
+                className={`w-2 h-2 rounded-full shrink-0 ${getContractorTheme(filters.contractor).dotClass}`}
+              />
               <span>Contractor: {filters.contractor}</span>
               <button
                 type="button"
                 onClick={() => onFilterChange({ ...filters, contractor: '' })}
-                className="hover:text-slate-950 ml-0.5 font-bold cursor-pointer"
+                className="hover:opacity-75 ml-0.5 font-bold cursor-pointer"
                 title="Remove Contractor filter"
               >
                 ×

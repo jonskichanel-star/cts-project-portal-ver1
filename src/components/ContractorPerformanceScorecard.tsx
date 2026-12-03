@@ -27,7 +27,7 @@ import {
   Legend
 } from 'recharts';
 import { TelecomProject } from '../types';
-import { getContractorBadgeClass } from '../data/contractors';
+import { getContractorBadgeClass, getContractorTheme } from '../data/contractors';
 import { getProjectTypeMeta } from '../data/projectTypes';
 import { evaluateRfsAlertForProject, MILESTONE_STAGES } from '../utils/alertEngine';
 import { computeFleetPoIssuanceSummary, computeProjectPoSummary, formatRmCurrency } from '../utils/poUtils';
@@ -104,15 +104,7 @@ interface MonthlyContractorSummaryRow {
   totalPoAmount: number;
 }
 
-const CONTRACTOR_CHART_COLORS = [
-  '#2563eb',
-  '#059669',
-  '#d97706',
-  '#7c3aed',
-  '#dc2626',
-  '#0891b2',
-  '#db2777'
-];
+// Contractor bar chart colors are sourced directly from getContractorTheme(contractorName).hex
 
 function extractMonthKey(dateStr?: string): string {
   if (!dateStr || dateStr.length < 7) return '';
@@ -1125,16 +1117,19 @@ export const ContractorPerformanceScorecard: React.FC<ContractorPerformanceScore
                       }}
                     />
                     <Legend wrapperStyle={{ fontSize: '11px' }} />
-                    {monthlyChartData.contractorsInScope.map((contractorName, idx) => (
-                      <Bar
-                        key={contractorName}
-                        dataKey={contractorName}
-                        name={contractorName}
-                        fill={CONTRACTOR_CHART_COLORS[idx % CONTRACTOR_CHART_COLORS.length]}
-                        radius={[4, 4, 0, 0]}
-                        maxBarSize={32}
-                      />
-                    ))}
+                    {monthlyChartData.contractorsInScope.map((contractorName) => {
+                      const cTheme = getContractorTheme(contractorName);
+                      return (
+                        <Bar
+                          key={contractorName}
+                          dataKey={contractorName}
+                          name={contractorName}
+                          fill={cTheme.hex}
+                          radius={[4, 4, 0, 0]}
+                          maxBarSize={32}
+                        />
+                      );
+                    })}
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -1165,7 +1160,9 @@ export const ContractorPerformanceScorecard: React.FC<ContractorPerformanceScore
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {monthlyContractorRows.map((row) => (
+                    {monthlyContractorRows.map((row) => {
+                      const cTheme = getContractorTheme(row.contractor);
+                      return (
                       <tr
                         key={row.rowKey}
                         onClick={() => {
@@ -1180,8 +1177,9 @@ export const ContractorPerformanceScorecard: React.FC<ContractorPerformanceScore
                           {row.monthLabel}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
-                          <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${getContractorBadgeClass(row.contractor)}`}>
-                            {row.contractor}
+                          <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-bold border ${getContractorBadgeClass(row.contractor)}`}>
+                            <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${cTheme.dotClass}`} />
+                            <span>{row.contractor}</span>
                           </span>
                         </td>
                         <td className="py-3 px-3 text-center tabular-nums whitespace-nowrap">
@@ -1202,14 +1200,8 @@ export const ContractorPerformanceScorecard: React.FC<ContractorPerformanceScore
                           <div className="flex items-center gap-2">
                             <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
                               <div
-                                className={`h-full rounded-full ${
-                                  row.avgProgress >= 75
-                                    ? 'bg-emerald-600'
-                                    : row.avgProgress >= 40
-                                    ? 'bg-blue-600'
-                                    : 'bg-amber-500'
-                                }`}
-                                style={{ width: `${row.avgProgress}%` }}
+                                className="h-full rounded-full transition-all"
+                                style={{ width: `${row.avgProgress}%`, backgroundColor: cTheme.hex }}
                               />
                             </div>
                             <span className="font-bold text-slate-900 tabular-nums w-9 text-right">
@@ -1289,7 +1281,8 @@ export const ContractorPerformanceScorecard: React.FC<ContractorPerformanceScore
                           )}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               )}

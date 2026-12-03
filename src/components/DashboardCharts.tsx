@@ -18,7 +18,7 @@ import { TelecomProject, MilestoneStage, StandardMilestoneStage, ProjectType, Pr
 import { MILESTONE_STAGES, evaluateRfsAlertForProject } from '../utils/alertEngine';
 import { ALL_PROJECT_TYPES, getProjectTypeMeta } from '../data/projectTypes';
 import { PROJECT_STATUS_OPTIONS, PROJECT_STATUS_METAS, getProjectStatusMeta } from '../data/projectStatus';
-import { CONTRACTOR_CHOICES } from '../data/contractors';
+import { CONTRACTOR_CHOICES, getContractorBadgeClass, getContractorTheme } from '../data/contractors';
 import { 
   BarChart3, 
   PieChart as PieChartIcon, 
@@ -295,7 +295,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
   const [progressStatusProjectType, setProgressStatusProjectType] = useState<string>('ALL');
   const [chartProjectType, setChartProjectType] = useState<string>('ALL');
   const [chartContractor, setChartContractor] = useState<string>('ALL');
-  const [seriesGrouping, setSeriesGrouping] = useState<'rfs-vs-status' | 'counts' | 'type' | 'sites' | 'fleet'>('rfs-vs-status');
+  const [seriesGrouping, setSeriesGrouping] = useState<'rfs-vs-status' | 'counts' | 'contractor' | 'type' | 'sites' | 'fleet'>('rfs-vs-status');
   const [rfsDateGrouping, setRfsDateGrouping] = useState<'date' | 'month'>('date');
   const [activeMonthHover, setActiveMonthHover] = useState<string | null>(null);
   const [selectedStatusDetails, setSelectedStatusDetails] = useState<ProjectStatusChoice | null>(null);
@@ -453,6 +453,34 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
     return projectTypes.filter(t => set.has(t));
   }, [chartFilteredProjects, projects, projectTypes]);
 
+  // Determine active contractors in filtered view & active single-contractor theme
+  const activeContractorsInFleet = useMemo(() => {
+    const set = new Set<string>();
+    chartFilteredProjects.forEach((p) => {
+      if (p.contractor) set.add(p.contractor);
+    });
+    if (set.size === 0) {
+      projects.forEach((p) => {
+        if (p.contractor) set.add(p.contractor);
+      });
+    }
+    const ordered = contractors.filter((c) => set.has(c));
+    set.forEach((c) => {
+      if (!ordered.includes(c)) ordered.push(c);
+    });
+    return ordered;
+  }, [chartFilteredProjects, projects, contractors]);
+
+  const activeContractorTheme = useMemo(() => {
+    if (chartContractor !== 'ALL') {
+      return getContractorTheme(chartContractor);
+    }
+    if (activeContractorsInFleet.length === 1) {
+      return getContractorTheme(activeContractorsInFleet[0]);
+    }
+    return null;
+  }, [chartContractor, activeContractorsInFleet]);
+
   // Generate CTS RFS Month Line Chart Data points with Counts, Status and Percentage
   const ctsRfsLineData = useMemo(() => {
     return allMonths.map(monthKey => {
@@ -504,6 +532,19 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
         }
       });
 
+      // 1b. By Contractor: compute average percentage per contractor for this month
+      activeContractorsInFleet.forEach((contractorName) => {
+        const cProjects = projectsInMonth.filter((p) => p.contractor === contractorName);
+        if (cProjects.length > 0) {
+          const avgPct = Math.round(
+            cProjects.reduce((sum, p) => sum + p.overallProgress, 0) / cProjects.length
+          );
+          point[`contractor_${contractorName}`] = avgPct;
+        } else {
+          point[`contractor_${contractorName}`] = null;
+        }
+      });
+
       // 2. Fleet Average progress % and status in this month
       if (projectsInMonth.length > 0) {
         const fleetAvgPct = Math.round(
@@ -529,7 +570,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
 
       return point;
     });
-  }, [allMonths, chartFilteredProjects, projectTypes]);
+  }, [allMonths, chartFilteredProjects, projectTypes, activeContractorsInFleet]);
 
   // Peak activity statistics
   const peakMonthStat = useMemo(() => {
@@ -1171,14 +1212,25 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                 {/* Filter: Contractor Organization */}
                 <div className="flex items-center gap-1.5">
                   <label htmlFor="chart-filter-contractor" className="font-semibold text-slate-600 flex items-center gap-1">
-                    <Building2 className="w-3 h-3 text-indigo-600" />
+                    {chartContractor !== 'ALL' ? (
+                      <span
+                        aria-hidden="true"
+                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${getContractorTheme(chartContractor).dotClass}`}
+                      />
+                    ) : (
+                      <Building2 className="w-3 h-3 text-indigo-600" />
+                    )}
                     <span>Contractor:</span>
                   </label>
                   <select
                     id="chart-filter-contractor"
                     value={chartContractor}
                     onChange={(e) => setChartContractor(e.target.value)}
-                    className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-hidden shadow-2xs"
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-hidden shadow-2xs border ${
+                      chartContractor !== 'ALL'
+                        ? getContractorBadgeClass(chartContractor)
+                        : 'bg-white border-slate-300 text-slate-800'
+                    }`}
                   >
                     <option value="ALL">All Contractors ({contractors.length})</option>
                     {contractors.map((c) => {
@@ -1271,6 +1323,23 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                       <span className="w-2 h-2 rounded-full bg-blue-500" />
                     </span>
                     <span>Completion vs RFS</span>
+                  </button>
+                  <button
+                    id="btn-view-contractor"
+                    type="button"
+                    onClick={() => setSeriesGrouping('contractor')}
+                    className={`px-2.5 py-1 rounded-md transition-all font-semibold flex items-center gap-1.5 ${
+                      seriesGrouping === 'contractor'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="flex items-center gap-0.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-green-600" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-orange-500" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
+                    </span>
+                    <span>By Contractor (%)</span>
                   </button>
                   <button
                     type="button"
@@ -1906,7 +1975,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                       <Bar
                         dataKey="completionCount"
                         name="Total Actual Completion"
-                        fill="#059669"
+                        fill={activeContractorTheme ? activeContractorTheme.hex : '#059669'}
                         radius={[4, 4, 0, 0]}
                         maxBarSize={38}
                       >
@@ -1914,13 +1983,17 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                           dataKey="completionCount"
                           position="top"
                           formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
-                          style={{ fill: '#047857', fontSize: 11, fontWeight: 800 }}
+                          style={{
+                            fill: activeContractorTheme ? activeContractorTheme.hexDark : '#047857',
+                            fontSize: 11,
+                            fontWeight: 800
+                          }}
                         />
                       </Bar>
                       <Bar
                         dataKey="ctsRfsCount"
                         name="CTS Target RFS"
-                        fill="#2563eb"
+                        fill={activeContractorTheme ? activeContractorTheme.hexLight : '#2563eb'}
                         radius={[4, 4, 0, 0]}
                         maxBarSize={38}
                       >
@@ -1928,9 +2001,32 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                           dataKey="ctsRfsCount"
                           position="top"
                           formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
-                          style={{ fill: '#1d4ed8', fontSize: 11, fontWeight: 800 }}
+                          style={{
+                            fill: activeContractorTheme ? activeContractorTheme.hex : '#1d4ed8',
+                            fontSize: 11,
+                            fontWeight: 800
+                          }}
                         />
                       </Bar>
+                    </>
+                  )}
+
+                  {/* Mode 0b: Group by Contractor (themed per contractor color) */}
+                  {seriesGrouping === 'contractor' && (
+                    <>
+                      {activeContractorsInFleet.map((contractorName) => {
+                        const cTheme = getContractorTheme(contractorName);
+                        return (
+                          <Bar
+                            key={contractorName}
+                            dataKey={`contractor_${contractorName}`}
+                            name={`${contractorName} (Avg %)`}
+                            fill={cTheme.hex}
+                            radius={[4, 4, 0, 0]}
+                            maxBarSize={28}
+                          />
+                        );
+                      })}
                     </>
                   )}
 
@@ -1953,24 +2049,24 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                       <Bar
                         dataKey="fleetAverage"
                         name="Fleet Average %"
-                        fill="#0f172a"
+                        fill={activeContractorTheme ? activeContractorTheme.hexDark : '#0f172a'}
                         radius={[4, 4, 0, 0]}
                         maxBarSize={24}
                       />
                     </>
                   )}
 
-                  {/* Mode 2: Plot Individual Sites */}
+                  {/* Mode 2: Plot Individual Sites (colored by contractor theme) */}
                   {seriesGrouping === 'sites' && (
                     <>
                       {chartFilteredProjects.map((proj) => {
-                        const typeColor = PROJECT_TYPE_COLORS[proj.projectType || ''] || getProjectTypeMeta(proj.projectType).hexColor || '#2563eb';
+                        const contractorColor = getContractorTheme(proj.contractor).hex;
                         return (
                           <Bar
                             key={proj.id}
                             dataKey={proj.code}
-                            name={`${proj.code} (${proj.projectStatus || 'Active'})`}
-                            fill={typeColor}
+                            name={`${proj.code} (${proj.contractor || proj.projectStatus || 'Active'})`}
+                            fill={contractorColor}
                             radius={[4, 4, 0, 0]}
                             maxBarSize={22}
                           />
@@ -1984,7 +2080,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                     <Bar
                       dataKey="fleetAverage"
                       name="Fleet Average Status & %"
-                      fill="#2563eb"
+                      fill={activeContractorTheme ? activeContractorTheme.hex : '#2563eb'}
                       radius={[4, 4, 0, 0]}
                       maxBarSize={42}
                     />
@@ -2198,7 +2294,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                   <Bar 
                     dataKey="fleetAverage" 
                     name="Fleet Average %" 
-                    fill="#2563eb" 
+                    fill={activeContractorTheme ? activeContractorTheme.hex : '#2563eb'} 
                     radius={[4, 4, 0, 0]}
                     maxBarSize={44}
                   />
@@ -2208,7 +2304,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                     <Bar 
                       dataKey="selectedProject" 
                       name={`${selectedProject.code} Progress`}
-                      fill="#d97706" 
+                      fill={getContractorTheme(selectedProject.contractor).hex} 
                       radius={[4, 4, 0, 0]}
                       maxBarSize={44}
                     />
@@ -2337,7 +2433,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                   <Bar 
                     dataKey="updates" 
                     name="Daily Updates Submitted"
-                    fill="#2563eb" 
+                    fill={activeContractorTheme ? activeContractorTheme.hex : '#2563eb'} 
                     radius={[4, 4, 0, 0]}
                     maxBarSize={40}
                   />

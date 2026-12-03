@@ -7,6 +7,7 @@ import {
   getPoStatusBadgeClass
 } from '../utils/poUtils';
 import { getProjectStatusMeta } from '../data/projectStatus';
+import { getContractorBadgeClass, getContractorTheme } from '../data/contractors';
 import { formatWayleaveAuthorities, getEffectiveWayleave, getWayleaveStatusMeta } from '../utils/wayleaveUtils';
 import { getLatestEotApplication, getLatestApprovedEot } from '../utils/eotUtils';
 import {
@@ -284,9 +285,19 @@ export const CtsAdminProjectList: React.FC<CtsAdminProjectListProps> = ({
 
         {/* Contractor */}
         <td className="px-2.5 py-2.5 align-middle whitespace-nowrap">
-          <div className="text-[12.5px] font-semibold text-slate-800">{project.contractor}</div>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11.5px] font-bold border ${getContractorBadgeClass(
+              project.contractor
+            )}`}
+          >
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full shrink-0 ${getContractorTheme(project.contractor).dotClass}`}
+            />
+            <span>{project.contractor}</span>
+          </span>
           {project.leadTechnician && (
-            <div className="text-[11px] text-slate-500">{project.leadTechnician}</div>
+            <div className="text-[11px] text-slate-500 mt-1">{project.leadTechnician}</div>
           )}
         </td>
 

@@ -21,6 +21,7 @@ import {
   getCoreDashboardPortals
 } from '../utils/auth';
 import { getSavedRememberDevice } from '../firebase';
+import { getContractorTheme } from '../data/contractors';
 import maribumiLogoWhite from '../assets/images/maribumi_logo_white_1796294210794.jpg';
 import fiberhomeLogoWhite from '../assets/images/fiberhome_logo_white_1796294212398.jpg';
 
@@ -114,6 +115,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const selectedPortal: DashboardPortalMeta = useMemo(() => {
     return allPortals.find((p) => p.role === selectedRole) || corePortals[0];
   }, [allPortals, corePortals, selectedRole]);
+
+  const selectedContractorTheme = useMemo(() => {
+    return selectedPortal.contractorName ? getContractorTheme(selectedPortal.contractorName) : null;
+  }, [selectedPortal.contractorName]);
 
   const displayedError = localError || authError;
   const isBusy = isSubmittingPortal || isSigningInGoogle || isCheckingAccess;
@@ -283,6 +288,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   {contractorPortals.map((portal) => {
                     const isSelected = selectedPortal.role === portal.role;
                     const logoMeta = getContractorLogo(portal.contractorName);
+                    const cTheme = getContractorTheme(portal.contractorName || portal.displayName);
 
                     if (logoMeta) {
                       return (
@@ -295,11 +301,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                           onClick={() => handleSelectPortal(portal)}
                           className={`group relative rounded-xl border px-3 py-3 flex flex-col items-center justify-center text-center transition-all duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${
                             isSelected
-                              ? 'border-teal-400 bg-teal-500/18 ring-1 ring-teal-400/40 shadow-lg'
-                              : 'border-white/12 bg-slate-900/45 hover:border-teal-400/45 hover:bg-slate-900/70'
+                              ? cTheme.loginSelectedClass
+                              : `border-white/12 bg-slate-900/45 ${cTheme.loginHoverClass}`
                           }`}
                         >
-                          <div className="w-14 h-14 rounded-full overflow-hidden bg-white shadow-md ring-2 ring-white/25 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
+                          <div
+                            className={`w-14 h-14 rounded-full overflow-hidden bg-white shadow-md ring-2 ${cTheme.loginRingClass} flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105`}
+                          >
                             <img
                               src={logoMeta.src}
                               alt={`${portal.displayName} logo`}
@@ -307,12 +315,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                               className={logoMeta.imgClass}
                             />
                           </div>
-                          <span className="text-[12px] font-semibold text-white leading-snug mt-2 truncate max-w-full">
-                            {portal.displayName}
+                          <span className="inline-flex items-center justify-center gap-1.5 text-[12px] font-semibold text-white leading-snug mt-2 max-w-full">
+                            <span
+                              aria-hidden="true"
+                              className={`w-2 h-2 rounded-full shrink-0 ${cTheme.dotClass}`}
+                            />
+                            <span className="truncate">{portal.displayName}</span>
                           </span>
                           {isSelected && (
                             <span className="absolute top-2 right-2">
-                              <Check className="w-3.5 h-3.5 text-teal-300" />
+                              <Check className={`w-3.5 h-3.5 ${cTheme.loginAccentTextClass}`} />
                             </span>
                           )}
                         </button>
@@ -327,19 +339,25 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         onClick={() => handleSelectPortal(portal)}
                         className={`group relative rounded-xl border px-3 py-3 flex flex-col items-center justify-center text-center transition-all duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${
                           isSelected
-                            ? 'border-teal-400 bg-teal-500/18 ring-1 ring-teal-400/40 shadow-lg'
-                            : 'border-white/12 bg-slate-900/45 hover:border-teal-400/45 hover:bg-slate-900/70'
+                            ? cTheme.loginSelectedClass
+                            : `border-white/12 bg-slate-900/45 ${cTheme.loginHoverClass}`
                         }`}
                       >
-                        <div className="w-14 h-14 rounded-full bg-slate-700/70 border border-white/15 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
-                          <Building2 className="w-6 h-6 text-amber-300" />
+                        <div
+                          className={`w-14 h-14 rounded-full bg-slate-700/75 ring-2 ${cTheme.loginRingClass} flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105`}
+                        >
+                          <Building2 className={`w-6 h-6 ${cTheme.loginAccentTextClass}`} />
                         </div>
-                        <span className="text-[12px] font-semibold text-white leading-snug mt-2 truncate max-w-full">
-                          {portal.displayName}
+                        <span className="inline-flex items-center justify-center gap-1.5 text-[12px] font-semibold text-white leading-snug mt-2 max-w-full">
+                          <span
+                            aria-hidden="true"
+                            className={`w-2 h-2 rounded-full shrink-0 ${cTheme.dotClass}`}
+                          />
+                          <span className="truncate">{portal.displayName}</span>
                         </span>
                         {isSelected && (
                           <span className="absolute top-2 right-2">
-                            <Check className="w-3.5 h-3.5 text-teal-300" />
+                            <Check className={`w-3.5 h-3.5 ${cTheme.loginAccentTextClass}`} />
                           </span>
                         )}
                       </button>
@@ -357,11 +375,32 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           </div>
 
           {/* RIGHT CARD: Selected Portal Sign-In Form + Google Cloud Sync */}
-          <div className="lg:col-span-5 bg-slate-800/75 backdrop-blur-xl rounded-2xl border border-white/15 shadow-2xl p-6 sm:p-8 text-slate-100 flex flex-col justify-between gap-6">
+          <div
+            className="lg:col-span-5 relative overflow-hidden bg-slate-800/75 backdrop-blur-xl rounded-2xl border border-white/15 shadow-2xl p-6 sm:p-8 text-slate-100 flex flex-col justify-between gap-6"
+            style={
+              selectedContractorTheme
+                ? { borderTopColor: selectedContractorTheme.hex, borderTopWidth: '3px' }
+                : undefined
+            }
+          >
             <div className="space-y-5">
               {/* Selected Portal Header */}
               <div>
-                <p className="text-xs font-semibold text-teal-300">Selected Dashboard Portal</p>
+                <p
+                  className={`text-xs font-semibold inline-flex items-center gap-1.5 ${
+                    selectedContractorTheme
+                      ? selectedContractorTheme.loginAccentTextClass
+                      : 'text-teal-300'
+                  }`}
+                >
+                  {selectedContractorTheme && (
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full shrink-0 ${selectedContractorTheme.dotClass}`}
+                    />
+                  )}
+                  <span>Selected Dashboard Portal</span>
+                </p>
                 <h2 className="text-[20px] sm:text-[22px] font-bold text-white tracking-tight mt-1 leading-snug">
                   {selectedPortal.portalName}
                 </h2>
@@ -487,7 +526,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                       id="btn-portal-sign-in"
                       type="submit"
                       disabled={isBusy}
-                      className="w-full h-11 inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-teal-500 hover:bg-teal-400 active:bg-teal-600 disabled:opacity-60 text-slate-950 text-sm font-bold shadow-lg transition-colors duration-150 cursor-pointer whitespace-nowrap"
+                      className={`w-full h-11 inline-flex items-center justify-center gap-2 px-4 rounded-xl disabled:opacity-60 text-sm font-bold shadow-lg transition-colors duration-150 cursor-pointer whitespace-nowrap ${
+                        selectedContractorTheme
+                          ? selectedContractorTheme.loginCtaClass
+                          : 'bg-teal-500 hover:bg-teal-400 active:bg-teal-600 text-slate-950'
+                      }`}
                     >
                       {isSubmittingPortal ? (
                         <>

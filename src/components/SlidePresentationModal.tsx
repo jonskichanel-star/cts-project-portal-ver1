@@ -42,7 +42,7 @@ import {
 import { MILESTONE_STAGES } from '../utils/alertEngine';
 import { STAGE_SHORT_LABELS, STAGE_HEX_COLORS } from '../utils/stageAccumulation';
 import { getProjectTypeMeta } from '../data/projectTypes';
-import { getContractorBadgeClass } from '../data/contractors';
+import { getContractorBadgeClass, getContractorTheme } from '../data/contractors';
 
 interface SlidePresentationModalProps {
   isOpen: boolean;
@@ -883,11 +883,15 @@ export const SlidePresentationModal: React.FC<SlidePresentationModalProps> = ({
                           <tr key={c.contractor} className="hover:bg-slate-50">
                             <td className="py-2 px-2">
                               <span
-                                className={`px-1.5 py-0.5 rounded text-[10.5px] font-bold border inline-block ${getContractorBadgeClass(
+                                className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[10.5px] font-bold border ${getContractorBadgeClass(
                                   c.contractor
                                 )}`}
                               >
-                                {c.contractor}
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-2 h-2 rounded-full shrink-0 ${getContractorTheme(c.contractor).dotClass}`}
+                                />
+                                <span>{c.contractor}</span>
                               </span>
                             </td>
                             <td className="py-2 px-1.5 text-center font-bold tabular-nums">
@@ -1009,36 +1013,54 @@ export const SlidePresentationModal: React.FC<SlidePresentationModalProps> = ({
                         />
                         <Tooltip />
                         <Legend wrapperStyle={{ fontSize: '10px' }} />
-                        <Bar
-                          dataKey="actualCompletionCount"
-                          name="Actual Completion"
-                          fill="#059669"
-                          radius={[4, 4, 0, 0]}
-                          maxBarSize={28}
-                          className="cursor-pointer"
-                        >
-                          <LabelList
-                            dataKey="actualCompletionCount"
-                            position="top"
-                            formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
-                            style={{ fill: '#047857', fontSize: 10, fontWeight: 800 }}
-                          />
-                        </Bar>
-                        <Bar
-                          dataKey="ctsTargetRfsCount"
-                          name="CTS Target RFS"
-                          fill="#2563EB"
-                          radius={[4, 4, 0, 0]}
-                          maxBarSize={28}
-                          className="cursor-pointer"
-                        >
-                          <LabelList
-                            dataKey="ctsTargetRfsCount"
-                            position="top"
-                            formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
-                            style={{ fill: '#1D4ED8', fontSize: 10, fontWeight: 800 }}
-                          />
-                        </Bar>
+                        {(() => {
+                          const slideContractorTheme =
+                            selectedContractor !== 'ALL'
+                              ? getContractorTheme(selectedContractor)
+                              : null;
+                          return (
+                            <>
+                              <Bar
+                                dataKey="actualCompletionCount"
+                                name="Actual Completion"
+                                fill={slideContractorTheme ? slideContractorTheme.hex : '#059669'}
+                                radius={[4, 4, 0, 0]}
+                                maxBarSize={28}
+                                className="cursor-pointer"
+                              >
+                                <LabelList
+                                  dataKey="actualCompletionCount"
+                                  position="top"
+                                  formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
+                                  style={{
+                                    fill: slideContractorTheme ? slideContractorTheme.hexDark : '#047857',
+                                    fontSize: 10,
+                                    fontWeight: 800
+                                  }}
+                                />
+                              </Bar>
+                              <Bar
+                                dataKey="ctsTargetRfsCount"
+                                name="CTS Target RFS"
+                                fill={slideContractorTheme ? slideContractorTheme.hexLight : '#2563EB'}
+                                radius={[4, 4, 0, 0]}
+                                maxBarSize={28}
+                                className="cursor-pointer"
+                              >
+                                <LabelList
+                                  dataKey="ctsTargetRfsCount"
+                                  position="top"
+                                  formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
+                                  style={{
+                                    fill: slideContractorTheme ? slideContractorTheme.hex : '#1D4ED8',
+                                    fontSize: 10,
+                                    fontWeight: 800
+                                  }}
+                                />
+                              </Bar>
+                            </>
+                          );
+                        })()}
                       </BarChart>
                     </ResponsiveContainer>
                   </div>

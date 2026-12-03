@@ -17,6 +17,7 @@ import {
   getContractorFromRole,
   makeContractorOrgRole
 } from './Navbar';
+import { getContractorTheme } from '../data/contractors';
 
 interface MasterDashboardSelectorButtonProps {
   activeRole: DashboardRole;
@@ -217,6 +218,7 @@ export const MasterDashboardSelectorButton: React.FC<MasterDashboardSelectorButt
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {contractors.map((org) => {
                     const isOrgActive = activeContractorOrg === org;
+                    const orgTheme = getContractorTheme(org);
                     const siteCount = contractorSiteCounts[org] ?? 0;
                     return (
                       <button
@@ -225,12 +227,15 @@ export const MasterDashboardSelectorButton: React.FC<MasterDashboardSelectorButt
                         onClick={() => handleChoose(makeContractorOrgRole(org))}
                         className={`text-left px-2.5 py-2 rounded-xl border transition-all duration-150 flex items-center justify-between gap-2 cursor-pointer ${
                           isOrgActive
-                            ? 'bg-[#14B8A6]/18 border-[#14B8A6]/50 text-white font-semibold'
+                            ? `${orgTheme.navActiveClass} font-semibold`
                             : 'bg-white/5 border-white/10 hover:bg-white/12 text-white/85'
                         }`}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <HardHat className="w-3.5 h-3.5 text-[#14B8A6] shrink-0" />
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            aria-hidden="true"
+                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${orgTheme.dotClass}`}
+                          />
                           <span className="text-xs truncate">{org}</span>
                         </div>
                         <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-white/80 text-[10px] font-semibold tabular-nums shrink-0">
