@@ -367,11 +367,15 @@ function sanitizeShortErrorHint(raw: string): string {
     .replace(/https?:\/\/\S+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  const msgMatch = cleaned.match(/"message"\s*:\s*"([^"]{4,120})"/);
+  if (msgMatch?.[1]) {
+    return msgMatch[1];
+  }
   const statusMatch = cleaned.match(/"status"\s*:\s*"([A-Z_]+)"/) || cleaned.match(/\b(400|401|403|404|429|500|502|503|504)\b/);
   if (statusMatch?.[1]) {
     return statusMatch[1];
   }
-  return cleaned.slice(0, 60);
+  return cleaned.slice(0, 100);
 }
 
 function formatFriendlyGeminiError(err: unknown): { status: number; message: string } {
@@ -388,9 +392,11 @@ function formatFriendlyGeminiError(err: unknown): { status: number; message: str
   if (
     raw.includes('API_KEY_INVALID') ||
     raw.includes('PERMISSION_DENIED') ||
+    raw.includes('UNAUTHENTICATED') ||
     lower.includes('api key not valid') ||
     lower.includes('invalid api key') ||
-    raw.includes('403')
+    raw.includes('403') ||
+    raw.includes('401')
   ) {
     return {
       status: 403,
@@ -405,11 +411,15 @@ function formatFriendlyGeminiError(err: unknown): { status: number; message: str
         'Daily free-tier Gemini API quota reached for PDF auto-analysis. You can upgrade to a billing-enabled API key in Settings > Secrets for higher quota, or fill in the PO fields manually below.'
     };
   }
-  if (raw.includes('NOT_FOUND') || raw.includes('404')) {
+  if (
+    raw.includes('NOT_FOUND') ||
+    raw.includes('404') ||
+    lower.includes('unable to find suitable provider')
+  ) {
+    const hint = sanitizeShortErrorHint(raw);
     return {
       status: 404,
-      message:
-        'Gemini model unavailable for this API key (404). Please verify your Gemini API key access or fill in the PO details manually.'
+      message: `Gemini model unavailable for this deployment (${hint || '404'}). Please verify your Gemini API configuration or fill in the PO details manually.`
     };
   }
   if (
@@ -513,23 +523,16 @@ async function analyzePoPdfWithRetry(
     ]
   };
 
-  // On Netlify external deployments, prioritize public GA Gemini 2.5 multimodal models first
-  // so scanned PDFs extract in ~2-3s without wasting serverless timeout on 404 preview aliases.
-  // Inside AI Studio / Cloud Run, prioritize Gemini 4 Hydrogen and Gemini 3.1 Flash Lite first.
+  // Prioritize gemini-4-hydrogen first (supported on AI Studio, Cloud Run, and Netlify AI Gateway),
+  // with automatic failover to no-thinking / flash-lite / public GA 2.5 models if a host or key rejects one.
   const isNetlify = process.env.NETLIFY === 'true' || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
-  const allCandidates: Array<{ model: string; useLowThinking: boolean }> = isNetlify
-    ? [
-        { model: 'gemini-2.5-flash', useLowThinking: false },
-        { model: 'gemini-2.5-flash-lite', useLowThinking: false },
-        { model: 'gemini-4-hydrogen', useLowThinking: true },
-        { model: 'gemini-3.1-flash-lite', useLowThinking: false }
-      ]
-    : [
-        { model: 'gemini-4-hydrogen', useLowThinking: true },
-        { model: 'gemini-3.1-flash-lite', useLowThinking: false },
-        { model: 'gemini-2.5-flash', useLowThinking: false },
-        { model: 'gemini-2.5-flash-lite', useLowThinking: false }
-      ];
+  const allCandidates: Array<{ model: string; useLowThinking: boolean; useSchema: boolean }> = [
+    { model: 'gemini-4-hydrogen', useLowThinking: true, useSchema: true },
+    { model: 'gemini-4-hydrogen', useLowThinking: false, useSchema: false },
+    { model: 'gemini-3.1-flash-lite', useLowThinking: false, useSchema: true },
+    { model: 'gemini-2.5-flash', useLowThinking: false, useSchema: true },
+    { model: 'gemini-2.5-flash-lite', useLowThinking: false, useSchema: true }
+  ];
 
   const filteredCandidates = allCandidates.filter((c) => !unavailableModels.has(c.model));
   const modelCandidates = filteredCandidates.length > 0 ? filteredCandidates : allCandidates;
@@ -540,6 +543,10 @@ async function analyzePoPdfWithRetry(
     const maxAttempts = isNetlify ? 1 : 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
+        const promptForCall = candidate.useSchema
+          ? prompt
+          : `${prompt}\nReturn ONLY a raw JSON object with keys: poNumber, poDate, poTotalValue, deliveryOrRfsDate, vendor, summaryNotes.`;
+
         const response = await ai.models.generateContent({
           model: candidate.model,
           contents: {
@@ -551,7 +558,7 @@ async function analyzePoPdfWithRetry(
                 }
               },
               {
-                text: prompt
+                text: promptForCall
               }
             ]
           },
@@ -560,7 +567,7 @@ async function analyzePoPdfWithRetry(
               ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
               : {}),
             responseMimeType: 'application/json',
-            responseSchema
+            ...(candidate.useSchema ? { responseSchema } : {})
           }
         });
 
@@ -578,40 +585,43 @@ async function analyzePoPdfWithRetry(
       } catch (err) {
         lastError = err;
         const errMsg = err instanceof Error ? err.message : String(err);
+        const errLower = errMsg.toLowerCase();
+
         const isAuthError =
           errMsg.includes('API_KEY_INVALID') ||
           errMsg.includes('PERMISSION_DENIED') ||
-          errMsg.toLowerCase().includes('api key not valid') ||
-          errMsg.toLowerCase().includes('invalid api key') ||
-          errMsg.includes('403');
+          errMsg.includes('UNAUTHENTICATED') ||
+          errLower.includes('api key not valid') ||
+          errLower.includes('invalid api key') ||
+          errMsg.includes('403') ||
+          errMsg.includes('401');
         if (isAuthError) {
           throw err;
         }
 
-        const isModelNotFound = errMsg.includes('404') || errMsg.includes('NOT_FOUND');
-        if (isModelNotFound) {
+        const isModelUnavailable =
+          errMsg.includes('404') ||
+          errMsg.includes('NOT_FOUND') ||
+          errLower.includes('unable to find suitable provider');
+        if (isModelUnavailable) {
           unavailableModels.add(candidate.model);
+          break;
         }
 
         const isTransient =
           errMsg.includes('503') ||
+          errMsg.includes('502') ||
           errMsg.includes('500') ||
           errMsg.includes('UNAVAILABLE') ||
           errMsg.includes('ECONNRESET');
-        const isFallbackableModelError =
-          errMsg.includes('429') ||
-          errMsg.includes('RESOURCE_EXHAUSTED') ||
-          isModelNotFound ||
-          (candidate.useLowThinking && errMsg.includes('400'));
 
         if (attempt < maxAttempts && isTransient) {
           await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
           continue;
         }
-        if (isFallbackableModelError || isTransient) {
-          break;
-        }
-        throw err;
+
+        // Fail over to the next candidate on quota, model/config incompatibility, or transient server errors
+        break;
       }
     }
   }
