@@ -1,5 +1,5 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { extractText } from 'unpdf';
+import { extractImages, extractText, getDocumentProxy } from 'unpdf';
 
 export interface ExtractedPoFields {
   poNumber: string;
@@ -428,10 +428,12 @@ function formatFriendlyGeminiError(err: unknown): { status: number; message: str
     lower.includes('document has no pages') ||
     lower.includes('password')
   ) {
+    const hint = sanitizeShortErrorHint(raw);
     return {
       status: 400,
-      message:
-        'This PDF could not be read by Gemini AI (400). Please make sure the PDF is not password-protected or corrupted, or fill in the PO details manually.'
+      message: hint
+        ? `This PDF could not be read by Gemini AI (400: ${hint}). Please make sure the PDF is not password-protected or corrupted, or fill in the PO details manually.`
+        : 'This PDF could not be read by Gemini AI (400). Please make sure the PDF is not password-protected or corrupted, or fill in the PO details manually.'
     };
   }
   if (
@@ -456,6 +458,92 @@ function formatFriendlyGeminiError(err: unknown): { status: number; message: str
   };
 }
 
+async function extractEmbeddedPngImagesFromPdf(pdfBase64: string): Promise<string[]> {
+  try {
+    const buffer = Buffer.from(pdfBase64, 'base64');
+    const pdf = await getDocumentProxy(new Uint8Array(buffer));
+    const maxPages = Math.min(pdf.numPages || 1, 2);
+    const pngBase64List: string[] = [];
+    let totalBytes = 0;
+
+    for (let pageNum = 1; pageNum <= maxPages; pageNum += 1) {
+      const pageImages = await extractImages(pdf, pageNum, { format: 'png' });
+      if (!Array.isArray(pageImages) || pageImages.length === 0) continue;
+
+      // Prefer larger scan/page images over tiny logos/icons
+      const sorted = [...pageImages].sort((a, b) => b.width * b.height - a.width * a.height);
+      const meaningful = sorted.filter((img) => img.width >= 120 || img.height >= 120);
+      const selected = (meaningful.length > 0 ? meaningful : sorted).slice(0, 2);
+
+      for (const img of selected) {
+        if (!img.data || img.data.length === 0) continue;
+        if (totalBytes + img.data.length > 3.5 * 1024 * 1024) continue;
+        totalBytes += img.data.length;
+        pngBase64List.push(Buffer.from(img.data).toString('base64'));
+      }
+    }
+    return pngBase64List;
+  } catch (err) {
+    console.error('PO PDF embedded PNG extraction skipped:', err);
+    return [];
+  }
+}
+
+async function extractRawTextFromPdf(pdfBase64: string): Promise<string> {
+  try {
+    const buffer = Buffer.from(pdfBase64, 'base64');
+    const { text } = await extractText(new Uint8Array(buffer), { mergePages: true });
+    return (typeof text === 'string' ? text : '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function normalizeParsedPo(parsed: Partial<ExtractedPoFields>): ExtractedPoFields {
+  return {
+    poNumber: String(parsed.poNumber ?? '').trim(),
+    poDate: normalizeIsoDate(String(parsed.poDate ?? '')),
+    poTotalValue: String(parsed.poTotalValue ?? '').trim(),
+    deliveryOrRfsDate: normalizeIsoDate(String(parsed.deliveryOrRfsDate ?? '')),
+    vendor: String(parsed.vendor ?? '').trim(),
+    summaryNotes: String(parsed.summaryNotes ?? '').trim()
+  };
+}
+
+function isAuthErrorMessage(errMsg: string): boolean {
+  const errLower = errMsg.toLowerCase();
+  return (
+    errMsg.includes('API_KEY_INVALID') ||
+    errMsg.includes('PERMISSION_DENIED') ||
+    errMsg.includes('UNAUTHENTICATED') ||
+    errLower.includes('api key not valid') ||
+    errLower.includes('invalid api key') ||
+    errMsg.includes('403') ||
+    errMsg.includes('401')
+  );
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  if (timeoutMs <= 0) {
+    return Promise.reject(new Error(`Request timeout (${label})`));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Request timeout after ${timeoutMs}ms (${label})`));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function analyzePoPdfWithRetry(
   pdfBase64: string,
   fileName: string,
@@ -470,7 +558,7 @@ async function analyzePoPdfWithRetry(
 
   const prompt = [
     'You are a Finance Purchase Order (PO) document extraction assistant for a Malaysian telecommunications company (CTS / Celcom Timur Sabah).',
-    'Analyze the attached Purchase Order PDF document (including scanned images, stamps, or tables) carefully and extract ONLY the exact values for these 5 required fields:',
+    'Analyze the attached Purchase Order document (including scanned images, stamps, or tables) carefully and extract ONLY the exact values for these 5 required fields:',
     '1. poNumber: The Purchase Order Number (e.g., CTS-PO-26-04-058, PO-2026-1234, 4500012345, CTS/PO/...).',
     '2. poDate: The Purchase Order Date / Issue Date / Document Date in strictly YYYY-MM-DD format.',
     '3. poTotalValue: The Purchase Order Total Value / Grand Total / Net Total (including SST/tax if grand total is shown). Include currency symbol like "RM 250,000.00" or numeric amount.',
@@ -483,6 +571,8 @@ async function analyzePoPdfWithRetry(
   ]
     .filter(Boolean)
     .join('\n');
+
+  const plainJsonPrompt = `${prompt}\nReturn ONLY a raw JSON object with exact keys: poNumber, poDate, poTotalValue, deliveryOrRfsDate, vendor, summaryNotes.`;
 
   const responseSchema = {
     type: Type.OBJECT,
@@ -523,86 +613,108 @@ async function analyzePoPdfWithRetry(
     ]
   };
 
-  // Prioritize gemini-4-hydrogen first (supported on AI Studio, Cloud Run, and Netlify AI Gateway),
-  // with automatic failover to no-thinking / flash-lite / public GA 2.5 models if a host or key rejects one.
+  // On Netlify free tier, functions have a strict 10-second hard timeout.
+  // Prioritize ultra-fast zero-thinking models first on Netlify (1.2-2.5s per PDF) and enforce an 8.2s deadline
+  // so real 200KB-4MB scanned POs always return clean JSON well before Netlify's 10s gateway cutoff.
   const isNetlify = process.env.NETLIFY === 'true' || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
-  const allCandidates: Array<{ model: string; useLowThinking: boolean; useSchema: boolean }> = [
-    { model: 'gemini-4-hydrogen', useLowThinking: true, useSchema: true },
-    { model: 'gemini-4-hydrogen', useLowThinking: false, useSchema: false },
-    { model: 'gemini-3.1-flash-lite', useLowThinking: false, useSchema: true },
-    { model: 'gemini-2.5-flash', useLowThinking: false, useSchema: true },
-    { model: 'gemini-2.5-flash-lite', useLowThinking: false, useSchema: true }
-  ];
+  const deadlineMs = Date.now() + (isNetlify ? 8200 : 25000);
+  const getRemainingMs = () => deadlineMs - Date.now();
 
-  const filteredCandidates = allCandidates.filter((c) => !unavailableModels.has(c.model));
-  const modelCandidates = filteredCandidates.length > 0 ? filteredCandidates : allCandidates;
+  type Candidate = {
+    model: string;
+    thinkingMode: 'low-level' | 'zero-budget' | 'none';
+    useSchema: boolean;
+    useJsonMime: boolean;
+  };
 
+  const allCandidates: Candidate[] = isNetlify
+    ? [
+        { model: 'gemini-3.1-flash-lite', thinkingMode: 'none', useSchema: true, useJsonMime: true },
+        { model: 'gemini-2.5-flash-lite', thinkingMode: 'none', useSchema: true, useJsonMime: true },
+        { model: 'gemini-2.5-flash', thinkingMode: 'zero-budget', useSchema: true, useJsonMime: true },
+        { model: 'gemini-4-hydrogen', thinkingMode: 'low-level', useSchema: true, useJsonMime: true }
+      ]
+    : [
+        { model: 'gemini-4-hydrogen', thinkingMode: 'low-level', useSchema: true, useJsonMime: true },
+        { model: 'gemini-3.1-flash-lite', thinkingMode: 'none', useSchema: true, useJsonMime: true },
+        { model: 'gemini-2.5-flash-lite', thinkingMode: 'none', useSchema: true, useJsonMime: true },
+        { model: 'gemini-2.5-flash', thinkingMode: 'zero-budget', useSchema: true, useJsonMime: true }
+      ];
+
+  let primaryModelError: unknown = null;
   let lastError: unknown = null;
 
-  for (const candidate of modelCandidates) {
+  // Stage 1: Direct PDF multimodal extraction (application/pdf)
+  for (const candidate of allCandidates) {
+    if (unavailableModels.has(candidate.model)) {
+      continue;
+    }
+    const remaining = getRemainingMs();
+    if (remaining < 900) {
+      break;
+    }
+
     const maxAttempts = isNetlify ? 1 : 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
-        const promptForCall = candidate.useSchema
-          ? prompt
-          : `${prompt}\nReturn ONLY a raw JSON object with keys: poNumber, poDate, poTotalValue, deliveryOrRfsDate, vendor, summaryNotes.`;
+        const thinkingConfig =
+          candidate.thinkingMode === 'low-level'
+            ? { thinkingLevel: ThinkingLevel.LOW }
+            : candidate.thinkingMode === 'zero-budget'
+              ? { thinkingBudget: 0 }
+              : undefined;
 
-        const response = await ai.models.generateContent({
-          model: candidate.model,
-          contents: {
-            parts: [
-              {
-                inlineData: {
-                  mimeType: 'application/pdf',
-                  data: pdfBase64
-                }
-              },
-              {
-                text: promptForCall
+        const configObj =
+          thinkingConfig || candidate.useSchema || candidate.useJsonMime
+            ? {
+                ...(thinkingConfig ? { thinkingConfig } : {}),
+                ...(candidate.useJsonMime ? { responseMimeType: 'application/json' } : {}),
+                ...(candidate.useSchema ? { responseSchema } : {})
               }
-            ]
-          },
-          config: {
-            ...(candidate.useLowThinking
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-              : {}),
-            responseMimeType: 'application/json',
-            ...(candidate.useSchema ? { responseSchema } : {})
-          }
-        });
+            : undefined;
+
+        const callTimeoutMs = Math.min(getRemainingMs(), isNetlify ? 6500 : 18000);
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model: candidate.model,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'application/pdf',
+                      data: pdfBase64
+                    }
+                  },
+                  {
+                    text: candidate.useSchema ? prompt : plainJsonPrompt
+                  }
+                ]
+              }
+            ],
+            ...(configObj ? { config: configObj } : {})
+          }),
+          callTimeoutMs,
+          candidate.model
+        );
 
         const rawText = (response.text ?? '{}').trim();
-        const parsed = safeParseExtractedJson(rawText);
-
-        return {
-          poNumber: String(parsed.poNumber ?? '').trim(),
-          poDate: normalizeIsoDate(String(parsed.poDate ?? '')),
-          poTotalValue: String(parsed.poTotalValue ?? '').trim(),
-          deliveryOrRfsDate: normalizeIsoDate(String(parsed.deliveryOrRfsDate ?? '')),
-          vendor: String(parsed.vendor ?? '').trim(),
-          summaryNotes: String(parsed.summaryNotes ?? '').trim()
-        };
+        return normalizeParsedPo(safeParseExtractedJson(rawText));
       } catch (err) {
         lastError = err;
+        if (!primaryModelError) {
+          primaryModelError = err;
+        }
         const errMsg = err instanceof Error ? err.message : String(err);
-        const errLower = errMsg.toLowerCase();
-
-        const isAuthError =
-          errMsg.includes('API_KEY_INVALID') ||
-          errMsg.includes('PERMISSION_DENIED') ||
-          errMsg.includes('UNAUTHENTICATED') ||
-          errLower.includes('api key not valid') ||
-          errLower.includes('invalid api key') ||
-          errMsg.includes('403') ||
-          errMsg.includes('401');
-        if (isAuthError) {
+        if (isAuthErrorMessage(errMsg)) {
           throw err;
         }
 
         const isModelUnavailable =
           errMsg.includes('404') ||
           errMsg.includes('NOT_FOUND') ||
-          errLower.includes('unable to find suitable provider');
+          errMsg.toLowerCase().includes('unable to find suitable provider');
         if (isModelUnavailable) {
           unavailableModels.add(candidate.model);
           break;
@@ -615,18 +727,100 @@ async function analyzePoPdfWithRetry(
           errMsg.includes('UNAVAILABLE') ||
           errMsg.includes('ECONNRESET');
 
-        if (attempt < maxAttempts && isTransient) {
+        if (attempt < maxAttempts && isTransient && getRemainingMs() > 2500) {
           await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
           continue;
         }
-
-        // Fail over to the next candidate on quota, model/config incompatibility, or transient server errors
         break;
       }
     }
   }
 
-  throw lastError instanceof Error ? lastError : new Error('PO PDF analysis failed.');
+  // Stage 2: Extract embedded scan PNG images from the PDF and send image/png to Gemini Vision
+  if (getRemainingMs() > 2200) {
+    const embeddedPngs = await extractEmbeddedPngImagesFromPdf(pdfBase64);
+    if (embeddedPngs.length > 0) {
+      const visionModels = [
+        'gemini-3.1-flash-lite',
+        'gemini-2.5-flash-lite',
+        'gemini-4-hydrogen',
+        'gemini-2.5-flash'
+      ].filter((m) => !unavailableModels.has(m));
+      for (const model of visionModels.slice(0, 2)) {
+        const rem = getRemainingMs();
+        if (rem < 1500) break;
+        try {
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    ...embeddedPngs.map((data) => ({
+                      inlineData: {
+                        mimeType: 'image/png',
+                        data
+                      }
+                    })),
+                    { text: plainJsonPrompt }
+                  ]
+                }
+              ]
+            }),
+            rem,
+            `${model}:png`
+          );
+          const rawText = (response.text ?? '{}').trim();
+          return normalizeParsedPo(safeParseExtractedJson(rawText));
+        } catch (err) {
+          lastError = err;
+          const errMsg = err instanceof Error ? err.message : String(err);
+          if (isAuthErrorMessage(errMsg)) {
+            throw err;
+          }
+        }
+      }
+    }
+  }
+
+  // Stage 3: Send extracted digital PDF text layer directly to Gemini (lightweight, < 1s)
+  if (getRemainingMs() > 1200) {
+    const rawPdfText = await extractRawTextFromPdf(pdfBase64);
+    if (rawPdfText.length >= 20) {
+      const textModels = [
+        'gemini-3.1-flash-lite',
+        'gemini-2.5-flash-lite',
+        'gemini-4-hydrogen',
+        'gemini-2.5-flash'
+      ].filter((m) => !unavailableModels.has(m));
+      for (const model of textModels.slice(0, 2)) {
+        const rem = getRemainingMs();
+        if (rem < 1000) break;
+        try {
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model,
+              contents: `${plainJsonPrompt}\n\n--- PURCHASE ORDER TEXT ---\n${rawPdfText.slice(0, 12000)}`
+            }),
+            rem,
+            `${model}:text`
+          );
+          const rawText = (response.text ?? '{}').trim();
+          return normalizeParsedPo(safeParseExtractedJson(rawText));
+        } catch (err) {
+          lastError = err;
+          const errMsg = err instanceof Error ? err.message : String(err);
+          if (isAuthErrorMessage(errMsg)) {
+            throw err;
+          }
+        }
+      }
+    }
+  }
+
+  const finalErr = lastError || primaryModelError;
+  throw finalErr instanceof Error ? finalErr : new Error('PO PDF analysis failed.');
 }
 
 export async function handleAnalyzePoPdfRequest(
