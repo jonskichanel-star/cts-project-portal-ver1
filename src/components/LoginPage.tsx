@@ -62,6 +62,10 @@ const CONTRACTOR_PORTAL_LOGOS: Record<string, ContractorLogoMeta> = {
   huawei: {
     src: '/assets/aistudio/f5a67e1f-caf9-4b91-88e0-9ff2be3a24d2_29639d5b.webp',
     imgClass: 'w-full h-full object-cover scale-[1.11]'
+  },
+  redhoway: {
+    src: '/assets/aistudio/rw_07d05f61.webp',
+    imgClass: 'w-full h-full object-cover scale-[1.07]'
   }
 };
 
