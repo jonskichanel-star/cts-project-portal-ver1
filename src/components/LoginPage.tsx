@@ -70,7 +70,6 @@ function renderPortalIcon(role: DashboardRole, isSelected: boolean): React.React
 export const LoginPage: React.FC<LoginPageProps> = ({
   projectsCount,
   contractors,
-  contractorSiteCounts,
   firebaseUserEmail,
   isCheckingAccess,
   isSigningInGoogle,
@@ -274,8 +273,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {contractorPortals.map((portal) => {
                     const isSelected = selectedPortal.role === portal.role;
-                    const siteCount =
-                      (portal.contractorName && contractorSiteCounts[portal.contractorName]) || 0;
                     return (
                       <button
                         key={portal.id}
@@ -294,9 +291,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                           </span>
                           {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
                         </div>
-                        <p className="text-[11.5px] text-slate-500 mt-1 truncate tabular-nums">
-                          {siteCount} assigned site{siteCount !== 1 ? 's' : ''} ·{' '}
-                          <span className="font-mono">{portal.usernameSummary}</span>
+                        <p className="text-[11.5px] text-slate-500 mt-1 truncate font-mono">
+                          {portal.usernameSummary}
                         </p>
                       </button>
                     );
