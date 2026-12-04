@@ -3,6 +3,7 @@ import {
   TelecomProject, 
   DashboardDivision,
   MilestoneStage, 
+  StandardMilestoneStage,
   MilestoneProgress, 
   ProjectType, 
   ProjectStatusChoice,
@@ -161,6 +162,13 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
   const [routeFocusTrigger, setRouteFocusTrigger] = useState<number>(0);
 
   // Milestone Targets & Deadlines
+  const [enabledCoreStages, setEnabledCoreStages] = useState<Record<StandardMilestoneStage, boolean>>({
+    'Digging Hole': true,
+    'Pole Erected': true,
+    'Pole Accessories Installation': true,
+    'Cable Laying': true,
+    'Splicing & Testing Commissioning': true
+  });
   const [holeTarget, setHoleTarget] = useState<number>(36);
   const [holeDeadline, setHoleDeadline] = useState<string>(getFutureDateStr(10));
   const [poleTarget, setPoleTarget] = useState<number>(36);
@@ -172,6 +180,24 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
   const [splicingTarget, setSplicingTarget] = useState<number>(18);
   const [splicingDeadline, setSplicingDeadline] = useState<string>(getFutureDateStr(42));
   const [customMilestones, setCustomMilestones] = useState<CustomMilestoneDraft[]>([]);
+
+  const activeCoreStages = MILESTONE_STAGES.filter((stg) => enabledCoreStages[stg]);
+  const removedCoreStages = MILESTONE_STAGES.filter((stg) => !enabledCoreStages[stg]);
+  const totalActiveStagesCount = activeCoreStages.length + customMilestones.length;
+
+  const handleRemoveCoreStage = (stage: StandardMilestoneStage) => {
+    setEnabledCoreStages((prev) => ({ ...prev, [stage]: false }));
+  };
+
+  const handleRestoreCoreStage = (stage: StandardMilestoneStage) => {
+    setEnabledCoreStages((prev) => ({ ...prev, [stage]: true }));
+    setValidationErrors((prev) => {
+      if (!prev.customMilestones) return prev;
+      const next = { ...prev };
+      delete next.customMilestones;
+      return next;
+    });
+  };
 
   // Initial Photo & Notes
   const [initialPhotos, setInitialPhotos] = useState<SitePhoto[]>([]);
@@ -332,6 +358,20 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
       setRouteFocusTrigger((v) => v + 1);
     }
 
+    const milestoneKeys = Object.keys(proj.milestones || {});
+    const hasDefinedMilestones = milestoneKeys.length > 0;
+    setEnabledCoreStages({
+      'Digging Hole': hasDefinedMilestones ? Boolean(proj.milestones?.['Digging Hole']) : true,
+      'Pole Erected': hasDefinedMilestones ? Boolean(proj.milestones?.['Pole Erected']) : true,
+      'Pole Accessories Installation': hasDefinedMilestones
+        ? Boolean(proj.milestones?.['Pole Accessories Installation'])
+        : true,
+      'Cable Laying': hasDefinedMilestones ? Boolean(proj.milestones?.['Cable Laying']) : true,
+      'Splicing & Testing Commissioning': hasDefinedMilestones
+        ? Boolean(proj.milestones?.['Splicing & Testing Commissioning'])
+        : true
+    });
+
     const mHole = proj.milestones?.['Digging Hole'];
     const mPole = proj.milestones?.['Pole Erected'];
     const mPoleAcc = proj.milestones?.['Pole Accessories Installation'];
@@ -443,6 +483,13 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
     setSavedRouteEnd(null);
     setInitialPhotos([]);
     setInitialNote('');
+    setEnabledCoreStages({
+      'Digging Hole': true,
+      'Pole Erected': true,
+      'Pole Accessories Installation': true,
+      'Cable Laying': true,
+      'Splicing & Testing Commissioning': true
+    });
     setCustomMilestones([]);
     setValidationErrors({});
   };
@@ -569,6 +616,9 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
+    const defaultPhotoStage =
+      activeCoreStages[0] || customMilestones[0]?.stage.trim() || 'Digging Hole';
+
     Array.from(files).forEach((file: File, index: number) => {
       const reader = new FileReader();
       reader.onload = (event) => {
@@ -577,7 +627,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
           url: (event.target?.result as string) || '',
           caption: `${file.name.replace(/\.[^/.]+$/, '')} (Initial Site Audit)`,
           uploadedAt: new Date().toISOString(),
-          stage: 'Digging Hole',
+          stage: defaultPhotoStage,
           uploadedBy: leadTechnician || 'Field Engineer'
         };
         setInitialPhotos((prev) => [photo, ...prev]);
@@ -594,8 +644,11 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
     if (!name.trim()) errors.name = 'Project Name is required';
     if (!leadTechnician.trim()) errors.leadTechnician = 'Project Engineer (Contractor) is required';
 
-    if (customMilestones.length > 0) {
-      const seenNames = new Set((MILESTONE_STAGES as string[]).map((s) => s.toLowerCase()));
+    if (activeCoreStages.length === 0 && customMilestones.length === 0) {
+      errors.customMilestones =
+        'Please keep at least one Milestone Stage (Stage 1–5) or click Add Milestone Stage.';
+    } else if (customMilestones.length > 0) {
+      const seenNames = new Set((activeCoreStages as string[]).map((s) => s.toLowerCase()));
       for (const cm of customMilestones) {
         const trimmedName = cm.stage.trim();
         if (!trimmedName) {
@@ -658,43 +711,52 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
         };
       };
 
-      const updatedMilestones: Record<string, MilestoneProgress> = {
-        'Digging Hole': buildEditedMilestone(
+      const updatedMilestones: Record<string, MilestoneProgress> = {};
+      if (enabledCoreStages['Digging Hole']) {
+        updatedMilestones['Digging Hole'] = buildEditedMilestone(
           'Digging Hole',
           holeTarget,
           holeDeadline,
           'holes',
           'Ground excavation and foundation clearing for poles and vaults.'
-        ),
-        'Pole Erected': buildEditedMilestone(
+        );
+      }
+      if (enabledCoreStages['Pole Erected']) {
+        updatedMilestones['Pole Erected'] = buildEditedMilestone(
           'Pole Erected',
           poleTarget,
           poleDeadline,
           'poles',
           'Treated wood / spun concrete pole raising, backfill and alignment.'
-        ),
-        'Pole Accessories Installation': buildEditedMilestone(
+        );
+      }
+      if (enabledCoreStages['Pole Accessories Installation']) {
+        updatedMilestones['Pole Accessories Installation'] = buildEditedMilestone(
           'Pole Accessories Installation',
           poleAccessoriesTarget,
           poleAccessoriesDeadline,
           'sets',
           'Installation of pole brackets, clamps, cross-arms, guy wires, and splice hardware.'
-        ),
-        'Cable Laying': buildEditedMilestone(
+        );
+      }
+      if (enabledCoreStages['Cable Laying']) {
+        updatedMilestones['Cable Laying'] = buildEditedMilestone(
           'Cable Laying',
           cableTarget,
           cableDeadline,
           'meters',
           'Aerial strand tensioning and sub-duct armored cable pulling.'
-        ),
-        'Splicing & Testing Commissioning': buildEditedMilestone(
+        );
+      }
+      if (enabledCoreStages['Splicing & Testing Commissioning']) {
+        updatedMilestones['Splicing & Testing Commissioning'] = buildEditedMilestone(
           'Splicing & Testing Commissioning',
           splicingTarget,
           splicingDeadline,
           'joints',
           'Fiber core alignment fusion splicing, OTDR trace & calibration.'
-        )
-      };
+        );
+      }
 
       customMilestones.forEach((cm) => {
         const stageName = cm.stage.trim();
@@ -708,6 +770,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
         );
       });
 
+      const firstEditedStage = Object.keys(updatedMilestones)[0] || 'Digging Hole';
       const existingUpdates = editingProject.recentUpdates || [];
       const updatedLogs: DailyUpdateLog[] = initialNote.trim()
         ? [
@@ -717,9 +780,9 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
               date: todayStr,
               technician: leadTechnician.trim(),
               contractorCompany: contractor.trim(),
-              stageUpdated: 'Digging Hole',
+              stageUpdated: firstEditedStage,
               progressIncrement: 0,
-              currentStagePercentage: updatedMilestones['Digging Hole'].percentage,
+              currentStagePercentage: updatedMilestones[firstEditedStage]?.percentage ?? 0,
               notes: `[Project Details Edited] ${initialNote.trim()}`,
               weatherCondition: 'Sunny',
               photos: [],
@@ -790,8 +853,9 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
       return;
     }
 
-    const initialMilestones: Record<string, MilestoneProgress> = {
-      'Digging Hole': {
+    const initialMilestones: Record<string, MilestoneProgress> = {};
+    if (enabledCoreStages['Digging Hole']) {
+      initialMilestones['Digging Hole'] = {
         stage: 'Digging Hole',
         targetQuantity: holeTarget,
         completedQuantity: 0,
@@ -800,8 +864,10 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
         targetDeadline: holeDeadline,
         status: 'not_started',
         notes: 'Ground excavation and foundation clearing for poles and vaults.'
-      },
-      'Pole Erected': {
+      };
+    }
+    if (enabledCoreStages['Pole Erected']) {
+      initialMilestones['Pole Erected'] = {
         stage: 'Pole Erected',
         targetQuantity: poleTarget,
         completedQuantity: 0,
@@ -810,8 +876,10 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
         targetDeadline: poleDeadline,
         status: 'not_started',
         notes: 'Treated wood / spun concrete pole raising, backfill and alignment.'
-      },
-      'Pole Accessories Installation': {
+      };
+    }
+    if (enabledCoreStages['Pole Accessories Installation']) {
+      initialMilestones['Pole Accessories Installation'] = {
         stage: 'Pole Accessories Installation',
         targetQuantity: poleAccessoriesTarget,
         completedQuantity: 0,
@@ -820,8 +888,10 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
         targetDeadline: poleAccessoriesDeadline,
         status: 'not_started',
         notes: 'Installation of pole brackets, clamps, cross-arms, guy wires, and splice hardware.'
-      },
-      'Cable Laying': {
+      };
+    }
+    if (enabledCoreStages['Cable Laying']) {
+      initialMilestones['Cable Laying'] = {
         stage: 'Cable Laying',
         targetQuantity: cableTarget,
         completedQuantity: 0,
@@ -830,8 +900,10 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
         targetDeadline: cableDeadline,
         status: 'not_started',
         notes: 'Aerial strand tensioning and sub-duct armored cable pulling.'
-      },
-      'Splicing & Testing Commissioning': {
+      };
+    }
+    if (enabledCoreStages['Splicing & Testing Commissioning']) {
+      initialMilestones['Splicing & Testing Commissioning'] = {
         stage: 'Splicing & Testing Commissioning',
         targetQuantity: splicingTarget,
         completedQuantity: 0,
@@ -840,8 +912,8 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
         targetDeadline: splicingDeadline,
         status: 'not_started',
         notes: 'Fiber core alignment fusion splicing, OTDR trace & calibration.'
-      }
-    };
+      };
+    }
 
     customMilestones.forEach((cm) => {
       const stageName = cm.stage.trim();
@@ -858,6 +930,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
       };
     });
 
+    const firstInitialStage = Object.keys(initialMilestones)[0] || 'Digging Hole';
     const projectId = `proj-${Date.now()}`;
     const initialUpdateLogs: DailyUpdateLog[] = [];
     if (initialNote.trim()) {
@@ -867,7 +940,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
         date: startDate,
         technician: leadTechnician.trim(),
         contractorCompany: contractor,
-        stageUpdated: 'Digging Hole',
+        stageUpdated: firstInitialStage,
         progressIncrement: 0,
         currentStagePercentage: 0,
         notes: initialNote.trim(),
@@ -1293,9 +1366,15 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
 
               {/* Project Name */}
               <div>
-                <label htmlFor="input-project-name" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1 flex items-center justify-between">
-                  <span>Project Name & Title *</span>
-                  <span className="text-[10px] text-slate-400 font-normal">Formal scope title</span>
+                <label htmlFor="input-project-name" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1 flex items-center justify-between gap-2">
+                  <span>Project Name &amp; Title *</span>
+                  {linkedFinancePoId && name.trim() ? (
+                    <span className="text-[10px] font-bold text-emerald-700 normal-case">
+                      Auto-filled from PO Site Name
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-slate-400 font-normal">Formal scope title</span>
+                  )}
                 </label>
                 <input
                   id="input-project-name"
@@ -1304,8 +1383,12 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Likas 5G Macro Tower & Fiber Backhaul Link"
-                  className={`w-full bg-slate-50 border rounded-lg px-3 py-2 text-sm text-slate-900 font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden ${
-                    validationErrors.name ? 'border-rose-400 bg-rose-50/50' : 'border-slate-200'
+                  className={`w-full border rounded-lg px-3 py-2 text-sm text-slate-900 font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden ${
+                    validationErrors.name
+                      ? 'border-rose-400 bg-rose-50/50'
+                      : linkedFinancePoId && name.trim()
+                      ? 'bg-emerald-50/50 border-emerald-300 font-semibold'
+                      : 'bg-slate-50 border-slate-200'
                   }`}
                 />
               </div>
@@ -1564,8 +1647,17 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                   setPoNumber(chosen.poNumber);
                   setPoDate(chosen.poDate);
                   setPoValue(chosen.poTotalValue);
-                  setPoRemarks(chosen.remarks || '');
+                  setPoRemarks(chosen.linkName || chosen.remarks || '');
                   setPoVendor(chosen.vendor);
+                  if (chosen.siteName && chosen.siteName.trim()) {
+                    setName(chosen.siteName.trim());
+                    setValidationErrors((prev) => {
+                      if (!prev.name) return prev;
+                      const next = { ...prev };
+                      delete next.name;
+                      return next;
+                    });
+                  }
                   const cleanVendor = chosen.vendor.trim().toLowerCase();
                   const matchedContractor =
                     contractors.find((c) => c.trim().toLowerCase() === cleanVendor) ||
@@ -1594,7 +1686,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                           {selectedFinancePo
                             ? `Auto-filled from Finance Upload (${selectedFinancePo.vendor})`
                             : availableFinancePos.length > 0
-                            ? `${availableFinancePos.length} Finance PO${availableFinancePos.length !== 1 ? 's' : ''} ready — auto-fills Date PO, PO Value & PO Notes (fill RFS Date manually)`
+                            ? `${availableFinancePos.length} Finance PO${availableFinancePos.length !== 1 ? 's' : ''} ready — auto-fills Project Name & Title, Date PO, PO Value & Link Name (fill RFS Date manually)`
                             : 'Upload New PO in Finance Card 1 to populate dropdown'}
                         </span>
                       </div>
@@ -1609,12 +1701,12 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                       >
                         <option value="">
                           {availableFinancePos.length > 0
-                            ? '-- Select PO Number --'
+                            ? '-- Select PO Number & Site Name --'
                             : '-- No Finance PO Uploaded Yet (Upload in Finance Card 1) --'}
                         </option>
                         {availableFinancePos.map((fp) => (
                           <option key={fp.id} value={fp.id}>
-                            {fp.poNumber}
+                            {fp.siteName ? `${fp.poNumber} — ${fp.siteName}` : fp.poNumber}
                           </option>
                         ))}
                         {hasExistingCustomPo && editingProject?.poNumber && (
@@ -1631,11 +1723,21 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                             <CheckCircle2 className="w-3 h-3 text-emerald-700" />
                             <span>Linked: {selectedFinancePo.poNumber}</span>
                           </span>
+                          {selectedFinancePo.siteName && (
+                            <span>Site: <strong>{selectedFinancePo.siteName}</strong></span>
+                          )}
+                          {selectedFinancePo.siteName && <span aria-hidden="true">·</span>}
                           <span>Date PO: <strong className="font-mono">{selectedFinancePo.poDate}</strong></span>
                           <span aria-hidden="true">·</span>
                           <span>PO Value: <strong className="font-mono">{selectedFinancePo.poTotalValue}</strong></span>
                           <span aria-hidden="true">·</span>
                           <span>Vendor: <strong>{selectedFinancePo.vendor}</strong></span>
+                          {selectedFinancePo.linkName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Link Name: <strong>{selectedFinancePo.linkName}</strong></span>
+                            </>
+                          )}
                           {selectedFinancePo.poDocumentName && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -1758,12 +1860,12 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                       </div>
                     </div>
 
-                    {/* Optional PO Reference or Issuance Notes */}
+                    {/* Link Name */}
                     <div>
                       <label htmlFor="input-po-remarks" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1 flex items-center justify-between gap-1">
                         <span className="flex items-center gap-1">
                           <FileText className="w-3.5 h-3.5 text-slate-400" />
-                          <span>Optional PO Reference / Issuance Notes</span>
+                          <span>Link Name</span>
                         </span>
                         {selectedFinancePo && poRemarks.trim() && (
                           <span className="text-[10px] font-bold text-emerald-700 normal-case">Auto-filled</span>
@@ -1775,7 +1877,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                         value={poRemarks}
                         onChange={(e) => setPoRemarks(e.target.value)}
                         maxLength={1000}
-                        placeholder="Optional PO reference or issuance notes..."
+                        placeholder="Auto-filled Link Name from PO (e.g. Site A - Site B)..."
                         className={`w-full border rounded-lg px-3 py-2 text-sm text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-hidden ${
                           selectedFinancePo && poRemarks.trim()
                             ? 'bg-emerald-50/50 border-emerald-300 font-medium'
@@ -2154,7 +2256,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">Milestone Deadlines &amp; Civil Quantities</h2>
                     <p className="text-xs text-slate-500">
-                      Automated deadline monitoring targets for {5 + customMilestones.length} stages (5 core{customMilestones.length > 0 ? ` + ${customMilestones.length} additional` : ''})
+                      Automated deadline monitoring targets for {totalActiveStagesCount} stage{totalActiveStagesCount !== 1 ? 's' : ''} ({activeCoreStages.length} core{customMilestones.length > 0 ? ` + ${customMilestones.length} additional` : ''})
                     </p>
                   </div>
                 </div>
@@ -2255,179 +2357,249 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                 </div>
               </div>
 
-              {/* 5 Detailed Milestones Cards */}
+              {/* Detailed Milestones Cards (Core Stages 1-5 removable + Additional Stages) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 
                 {/* 1. Digging Hole */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-amber-500" />
-                      <span>Stage 1: Digging Hole</span>
-                    </span>
-                    <span className="text-[10px] font-semibold text-slate-400">Foundation</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label htmlFor="input-hole-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (holes)</label>
-                      <input
-                        id="input-hole-target"
-                        type="number"
-                        min="1"
-                        value={holeTarget}
-                        onChange={(e) => setHoleTarget(Number(e.target.value))}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                {enabledCoreStages['Digging Hole'] && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-amber-500" />
+                        <span>Stage 1: Digging Hole</span>
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] font-semibold text-slate-400">Foundation</span>
+                        <button
+                          id="btn-remove-stage-1"
+                          type="button"
+                          onClick={() => handleRemoveCoreStage('Digging Hole')}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200/80 bg-white transition-colors cursor-pointer"
+                          title="Remove Stage 1 if not in project job scope"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <label htmlFor="input-hole-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
-                      <input
-                        id="input-hole-deadline"
-                        type="date"
-                        value={holeDeadline}
-                        onChange={(e) => setHoleDeadline(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="input-hole-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (holes)</label>
+                        <input
+                          id="input-hole-target"
+                          type="number"
+                          min="1"
+                          value={holeTarget}
+                          onChange={(e) => setHoleTarget(Number(e.target.value))}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="input-hole-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
+                        <input
+                          id="input-hole-deadline"
+                          type="date"
+                          value={holeDeadline}
+                          onChange={(e) => setHoleDeadline(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* 2. Pole Erected */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-blue-500" />
-                      <span>Stage 2: Pole Erected</span>
-                    </span>
-                    <span className="text-[10px] font-semibold text-slate-400">Poles Raising</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label htmlFor="input-pole-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (poles)</label>
-                      <input
-                        id="input-pole-target"
-                        type="number"
-                        min="1"
-                        value={poleTarget}
-                        onChange={(e) => setPoleTarget(Number(e.target.value))}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                {enabledCoreStages['Pole Erected'] && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-blue-500" />
+                        <span>Stage 2: Pole Erected</span>
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] font-semibold text-slate-400">Poles Raising</span>
+                        <button
+                          id="btn-remove-stage-2"
+                          type="button"
+                          onClick={() => handleRemoveCoreStage('Pole Erected')}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200/80 bg-white transition-colors cursor-pointer"
+                          title="Remove Stage 2 if not in project job scope"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <label htmlFor="input-pole-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
-                      <input
-                        id="input-pole-deadline"
-                        type="date"
-                        value={poleDeadline}
-                        onChange={(e) => setPoleDeadline(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="input-pole-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (poles)</label>
+                        <input
+                          id="input-pole-target"
+                          type="number"
+                          min="1"
+                          value={poleTarget}
+                          onChange={(e) => setPoleTarget(Number(e.target.value))}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="input-pole-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
+                        <input
+                          id="input-pole-deadline"
+                          type="date"
+                          value={poleDeadline}
+                          onChange={(e) => setPoleDeadline(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* 3. Pole Accessories Installation */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-sky-500" />
-                      <span>Stage 3: Pole Accessories Installation</span>
-                    </span>
-                    <span className="text-[10px] font-semibold text-slate-400">Brackets &amp; Clamps</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label htmlFor="input-pole-acc-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (sets)</label>
-                      <input
-                        id="input-pole-acc-target"
-                        type="number"
-                        min="1"
-                        value={poleAccessoriesTarget}
-                        onChange={(e) => setPoleAccessoriesTarget(Number(e.target.value))}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                {enabledCoreStages['Pole Accessories Installation'] && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-sky-500" />
+                        <span>Stage 3: Pole Accessories Installation</span>
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] font-semibold text-slate-400">Brackets &amp; Clamps</span>
+                        <button
+                          id="btn-remove-stage-3"
+                          type="button"
+                          onClick={() => handleRemoveCoreStage('Pole Accessories Installation')}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200/80 bg-white transition-colors cursor-pointer"
+                          title="Remove Stage 3 if not in project job scope"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <label htmlFor="input-pole-acc-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
-                      <input
-                        id="input-pole-acc-deadline"
-                        type="date"
-                        value={poleAccessoriesDeadline}
-                        onChange={(e) => setPoleAccessoriesDeadline(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="input-pole-acc-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (sets)</label>
+                        <input
+                          id="input-pole-acc-target"
+                          type="number"
+                          min="1"
+                          value={poleAccessoriesTarget}
+                          onChange={(e) => setPoleAccessoriesTarget(Number(e.target.value))}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="input-pole-acc-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
+                        <input
+                          id="input-pole-acc-deadline"
+                          type="date"
+                          value={poleAccessoriesDeadline}
+                          onChange={(e) => setPoleAccessoriesDeadline(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* 4. Cable Laying */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-indigo-500" />
-                      <span>Stage 4: Cable Laying</span>
-                    </span>
-                    <span className="text-[10px] font-semibold text-slate-400">Fiber Stringing</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label htmlFor="input-cable-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (meters)</label>
-                      <input
-                        id="input-cable-target"
-                        type="number"
-                        step="100"
-                        min="100"
-                        value={cableTarget}
-                        onChange={(e) => setCableTarget(Number(e.target.value))}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                {enabledCoreStages['Cable Laying'] && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-indigo-500" />
+                        <span>Stage 4: Cable Laying</span>
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] font-semibold text-slate-400">Fiber Stringing</span>
+                        <button
+                          id="btn-remove-stage-4"
+                          type="button"
+                          onClick={() => handleRemoveCoreStage('Cable Laying')}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200/80 bg-white transition-colors cursor-pointer"
+                          title="Remove Stage 4 if not in project job scope"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <label htmlFor="input-cable-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
-                      <input
-                        id="input-cable-deadline"
-                        type="date"
-                        value={cableDeadline}
-                        onChange={(e) => setCableDeadline(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="input-cable-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (meters)</label>
+                        <input
+                          id="input-cable-target"
+                          type="number"
+                          step="100"
+                          min="100"
+                          value={cableTarget}
+                          onChange={(e) => setCableTarget(Number(e.target.value))}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="input-cable-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
+                        <input
+                          id="input-cable-deadline"
+                          type="date"
+                          value={cableDeadline}
+                          onChange={(e) => setCableDeadline(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* 5. Splicing & Testing */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-purple-500" />
-                      <span>Stage 5: Splicing & Testing</span>
-                    </span>
-                    <span className="text-[10px] font-semibold text-slate-400">OTDR Jointing</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label htmlFor="input-splicing-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (joints)</label>
-                      <input
-                        id="input-splicing-target"
-                        type="number"
-                        min="1"
-                        value={splicingTarget}
-                        onChange={(e) => setSplicingTarget(Number(e.target.value))}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                {enabledCoreStages['Splicing & Testing Commissioning'] && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-purple-500" />
+                        <span>Stage 5: Splicing &amp; Testing</span>
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] font-semibold text-slate-400">OTDR Jointing</span>
+                        <button
+                          id="btn-remove-stage-5"
+                          type="button"
+                          onClick={() => handleRemoveCoreStage('Splicing & Testing Commissioning')}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200/80 bg-white transition-colors cursor-pointer"
+                          title="Remove Stage 5 if not in project job scope"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <label htmlFor="input-splicing-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
-                      <input
-                        id="input-splicing-deadline"
-                        type="date"
-                        value={splicingDeadline}
-                        onChange={(e) => setSplicingDeadline(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
-                      />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="input-splicing-target" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target (joints)</label>
+                        <input
+                          id="input-splicing-target"
+                          type="number"
+                          min="1"
+                          value={splicingTarget}
+                          onChange={(e) => setSplicingTarget(Number(e.target.value))}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="input-splicing-deadline" className="block text-[11px] font-semibold text-slate-600 mb-0.5">Target Deadline</label>
+                        <input
+                          id="input-splicing-deadline"
+                          type="date"
+                          value={splicingDeadline}
+                          onChange={(e) => setSplicingDeadline(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-md px-2 py-1.5 text-xs text-slate-900 focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* Additional Custom Milestone Stages */}
                 {customMilestones.map((cm, idx) => (
@@ -2438,15 +2610,16 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-blue-950 flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-cyan-600" />
-                        <span>Stage {6 + idx}: Additional Task</span>
+                        <span>Stage {activeCoreStages.length + 1 + idx}: Additional Task</span>
                       </span>
                       <button
                         type="button"
                         onClick={() => handleRemoveCustomMilestone(cm.id)}
-                        className="p-1 rounded-md text-rose-600 hover:bg-rose-100 transition-colors"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200/80 bg-white transition-colors cursor-pointer"
                         title="Remove additional milestone stage"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
                       </button>
                     </div>
 
@@ -2528,6 +2701,28 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                 ))}
 
               </div>
+
+              {removedCoreStages.length > 0 && (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Removed stages (click to restore):
+                  </span>
+                  {removedCoreStages.map((stg) => {
+                    const stageNum = MILESTONE_STAGES.indexOf(stg) + 1;
+                    return (
+                      <button
+                        key={stg}
+                        type="button"
+                        onClick={() => handleRestoreCoreStage(stg)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-[11px] font-semibold text-slate-700 hover:text-blue-700 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3 text-blue-600" />
+                        <span>Stage {stageNum}: {stg}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* SECTION 5: Initial Site Photo & Kickoff Note */}

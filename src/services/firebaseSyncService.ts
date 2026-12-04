@@ -485,6 +485,7 @@ function buildFinancePoPayload(po: FinanceUploadedPo, safeDocId?: string): Recor
   const normalizedId = safeDocId ? safeDocId.slice(0, 100) : toSafeDocId(po.id, 'fin_po');
   const payload: Record<string, unknown> = {
     id: normalizedId,
+    siteName: clampOptionalString(po.siteName, 250),
     poNumber: clampString(po.poNumber, 80, 'PO'),
     linkName: clampOptionalString(po.linkName, 250),
     poDate: clampString(po.poDate, 30, '-'),

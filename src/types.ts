@@ -122,6 +122,7 @@ export interface VoPoItem {
 
 export interface FinanceUploadedPo {
   id: string;
+  siteName?: string; // Site Name captured from PO document
   poNumber: string; // Purchase Order Number
   linkName?: string; // Link Name / Site Route captured from PO document
   poDate: string; // Purchase Order Date (YYYY-MM-DD)

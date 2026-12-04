@@ -24,6 +24,7 @@ import {
 import {
   TelecomProject,
   MilestoneStage,
+  StandardMilestoneStage,
   MilestoneProgress,
   ProjectType,
   ProjectStatusChoice,
@@ -32,6 +33,7 @@ import {
   KmlRouteSegment,
   KmlPlacemark
 } from '../types';
+import { MILESTONE_STAGES } from '../utils/alertEngine';
 import { computeProjectPoSummary, PO_PROGRESS_OPTIONS } from '../utils/poUtils';
 import { parseKmlFile } from '../utils/kmlParser';
 import { formatDistanceSpan, GeoPoint } from '../utils/geo';
@@ -123,6 +125,13 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
   const modalKmlInputRef = useRef<HTMLInputElement | null>(null);
 
   // Milestone Targets & Deadlines
+  const [enabledCoreStages, setEnabledCoreStages] = useState<Record<StandardMilestoneStage, boolean>>({
+    'Digging Hole': true,
+    'Pole Erected': true,
+    'Pole Accessories Installation': true,
+    'Cable Laying': true,
+    'Splicing & Testing Commissioning': true
+  });
   const [holeTarget, setHoleTarget] = useState<number>(36);
   const [holeDeadline, setHoleDeadline] = useState<string>(getFutureDateStr(10));
 
@@ -140,6 +149,9 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
   const [customMilestones, setCustomMilestones] = useState<
     Array<{ id: string; stage: string; targetQuantity: number; unit: string; targetDeadline: string }>
   >([]);
+
+  const activeCoreStages = MILESTONE_STAGES.filter((stg) => enabledCoreStages[stg]);
+  const removedCoreStages = MILESTONE_STAGES.filter((stg) => !enabledCoreStages[stg]);
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [showAddType, setShowAddType] = useState<boolean>(false);
@@ -264,13 +276,19 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
       return;
     }
 
+    if (activeCoreStages.length === 0 && customMilestones.length === 0) {
+      setValidationError('Please keep at least one Milestone Stage (Stage 1–5) or add a custom Milestone Stage.');
+      return;
+    }
+
     if (customMilestones.some((cm) => !cm.stage.trim())) {
       setValidationError('Please enter a name for every additional milestone stage.');
       return;
     }
 
-    const initialMilestones: Record<string, MilestoneProgress> = {
-      'Digging Hole': {
+    const initialMilestones: Record<string, MilestoneProgress> = {};
+    if (enabledCoreStages['Digging Hole']) {
+      initialMilestones['Digging Hole'] = {
         stage: 'Digging Hole',
         targetQuantity: holeTarget,
         completedQuantity: 0,
@@ -279,8 +297,10 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
         targetDeadline: holeDeadline,
         status: 'not_started',
         notes: 'Foundation excavation for mast and feeder poles.'
-      },
-      'Pole Erected': {
+      };
+    }
+    if (enabledCoreStages['Pole Erected']) {
+      initialMilestones['Pole Erected'] = {
         stage: 'Pole Erected',
         targetQuantity: poleTarget,
         completedQuantity: 0,
@@ -289,8 +309,10 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
         targetDeadline: poleDeadline,
         status: 'not_started',
         notes: 'Pole raising and concrete stabilization.'
-      },
-      'Pole Accessories Installation': {
+      };
+    }
+    if (enabledCoreStages['Pole Accessories Installation']) {
+      initialMilestones['Pole Accessories Installation'] = {
         stage: 'Pole Accessories Installation',
         targetQuantity: poleAccessoriesTarget,
         completedQuantity: 0,
@@ -299,8 +321,10 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
         targetDeadline: poleAccessoriesDeadline,
         status: 'not_started',
         notes: 'Installation of pole brackets, clamps, cross-arms, guy wires, and splice hardware.'
-      },
-      'Cable Laying': {
+      };
+    }
+    if (enabledCoreStages['Cable Laying']) {
+      initialMilestones['Cable Laying'] = {
         stage: 'Cable Laying',
         targetQuantity: cableTarget,
         completedQuantity: 0,
@@ -309,8 +333,10 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
         targetDeadline: cableDeadline,
         status: 'not_started',
         notes: 'Fiber optic aerial and conduit cable stringing.'
-      },
-      'Splicing & Testing Commissioning': {
+      };
+    }
+    if (enabledCoreStages['Splicing & Testing Commissioning']) {
+      initialMilestones['Splicing & Testing Commissioning'] = {
         stage: 'Splicing & Testing Commissioning',
         targetQuantity: splicingTarget,
         completedQuantity: 0,
@@ -319,8 +345,8 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
         targetDeadline: splicingDeadline,
         status: 'not_started',
         notes: 'Fusion splicing, OTDR trace testing, and signal calibration.'
-      }
-    };
+      };
+    }
 
     customMilestones.forEach((cm) => {
       const stageName = cm.stage.trim();
@@ -751,7 +777,7 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                     htmlFor="select-modal-finance-po"
                     className="block font-bold text-emerald-900 text-[11px]"
                   >
-                    Select Uploaded New PO from Finance (Auto-fills Date PO, PO Value &amp; PO Notes — fill RFS Date manually)
+                    Select Uploaded New PO from Finance (Auto-fills Project Name, Date PO, PO Value &amp; Link Name — fill RFS Date manually)
                   </label>
                   <select
                     id="select-modal-finance-po"
@@ -770,8 +796,11 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                       setPoNumber(chosen.poNumber);
                       setPoDate(chosen.poDate);
                       setPoValue(chosen.poTotalValue);
-                      setPoRemarks(chosen.remarks || '');
+                      setPoRemarks(chosen.linkName || chosen.remarks || '');
                       setPoVendor(chosen.vendor);
+                      if (chosen.siteName && chosen.siteName.trim()) {
+                        setName(chosen.siteName.trim());
+                      }
                       const cleanVendor = chosen.vendor.trim().toLowerCase();
                       const matchedContractor =
                         contractors.find((c) => c.trim().toLowerCase() === cleanVendor) ||
@@ -785,10 +814,10 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                     }}
                     className="w-full bg-white border border-emerald-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-900"
                   >
-                    <option value="">-- Select PO Number --</option>
+                    <option value="">-- Select PO Number &amp; Site Name --</option>
                     {unlinked.map((fp) => (
                       <option key={fp.id} value={fp.id}>
-                        {fp.poNumber}
+                        {fp.siteName ? `${fp.poNumber} — ${fp.siteName}` : fp.poNumber}
                       </option>
                     ))}
                   </select>
@@ -864,11 +893,11 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
               </div>
             </div>
 
-            {/* Optional PO Reference / Issuance Notes */}
+            {/* Link Name */}
             <div>
               <label htmlFor="input-modal-po-remarks" className="block font-semibold text-slate-700 mb-1 flex items-center gap-1">
                 <Receipt className="w-3.5 h-3.5 text-slate-400" />
-                <span>Optional PO Reference / Issuance Notes</span>
+                <span>Link Name</span>
               </label>
               <input
                 id="input-modal-po-remarks"
@@ -876,7 +905,7 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                 value={poRemarks}
                 onChange={(e) => setPoRemarks(e.target.value)}
                 maxLength={1000}
-                placeholder="Optional PO reference or issuance notes..."
+                placeholder="Auto-filled Link Name from PO (e.g. Site A - Site B)..."
                 className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
               />
             </div>
@@ -1064,7 +1093,7 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
               <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
                 <Layers className="w-4 h-4 text-blue-600" />
-                <span>Milestone Deadlines &amp; Civil Quantities ({5 + customMilestones.length} Stages)</span>
+                <span>Milestone Deadlines &amp; Civil Quantities ({activeCoreStages.length + customMilestones.length} Stages)</span>
               </div>
               <button
                 id="btn-modal-add-milestone-stage"
@@ -1149,182 +1178,248 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Stage 1: Digging Hole */}
-              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900">1. Digging Hole</span>
-                  <span className="text-[11px] font-semibold text-slate-500">Foundation Pits</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Target (Holes)
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={holeTarget}
-                      onChange={(e) => setHoleTarget(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
-                    />
+              {enabledCoreStages['Digging Hole'] && (
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900">1. Digging Hole</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">Foundation Pits</span>
+                      <button
+                        type="button"
+                        onClick={() => setEnabledCoreStages((prev) => ({ ...prev, 'Digging Hole': false }))}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200 bg-white cursor-pointer"
+                        title="Remove Stage 1"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Stage Deadline
-                    </label>
-                    <input
-                      type="date"
-                      value={holeDeadline}
-                      onChange={(e) => setHoleDeadline(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Target (Holes)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={holeTarget}
+                        onChange={(e) => setHoleTarget(Math.max(1, parseInt(e.target.value) || 1))}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Stage Deadline
+                      </label>
+                      <input
+                        type="date"
+                        value={holeDeadline}
+                        onChange={(e) => setHoleDeadline(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Stage 2: Pole Erected */}
-              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900">2. Pole Erected</span>
-                  <span className="text-[11px] font-semibold text-slate-500">Masts / Poles</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Target (Poles)
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={poleTarget}
-                      onChange={(e) => setPoleTarget(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
-                    />
+              {enabledCoreStages['Pole Erected'] && (
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900">2. Pole Erected</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">Masts / Poles</span>
+                      <button
+                        type="button"
+                        onClick={() => setEnabledCoreStages((prev) => ({ ...prev, 'Pole Erected': false }))}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200 bg-white cursor-pointer"
+                        title="Remove Stage 2"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Stage Deadline
-                    </label>
-                    <input
-                      type="date"
-                      value={poleDeadline}
-                      onChange={(e) => setPoleDeadline(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Target (Poles)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={poleTarget}
+                        onChange={(e) => setPoleTarget(Math.max(1, parseInt(e.target.value) || 1))}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Stage Deadline
+                      </label>
+                      <input
+                        type="date"
+                        value={poleDeadline}
+                        onChange={(e) => setPoleDeadline(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Stage 3: Pole Accessories Installation */}
-              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900">3. Pole Accessories Installation</span>
-                  <span className="text-[11px] font-semibold text-slate-500">Brackets &amp; Clamps</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Target (Sets)
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={poleAccessoriesTarget}
-                      onChange={(e) => setPoleAccessoriesTarget(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
-                    />
+              {enabledCoreStages['Pole Accessories Installation'] && (
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900">3. Pole Accessories Installation</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">Brackets &amp; Clamps</span>
+                      <button
+                        type="button"
+                        onClick={() => setEnabledCoreStages((prev) => ({ ...prev, 'Pole Accessories Installation': false }))}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200 bg-white cursor-pointer"
+                        title="Remove Stage 3"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Stage Deadline
-                    </label>
-                    <input
-                      type="date"
-                      value={poleAccessoriesDeadline}
-                      onChange={(e) => setPoleAccessoriesDeadline(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Target (Sets)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={poleAccessoriesTarget}
+                        onChange={(e) => setPoleAccessoriesTarget(Math.max(1, parseInt(e.target.value) || 1))}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Stage Deadline
+                      </label>
+                      <input
+                        type="date"
+                        value={poleAccessoriesDeadline}
+                        onChange={(e) => setPoleAccessoriesDeadline(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Stage 4: Cable Laying */}
-              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900">4. Cable Laying</span>
-                  <span className="text-[11px] font-semibold text-slate-500">Fiber Span</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Target (Meters)
-                    </label>
-                    <input
-                      type="number"
-                      min="10"
-                      step="50"
-                      value={cableTarget}
-                      onChange={(e) => setCableTarget(Math.max(10, parseInt(e.target.value) || 10))}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
-                    />
+              {enabledCoreStages['Cable Laying'] && (
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900">4. Cable Laying</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">Fiber Span</span>
+                      <button
+                        type="button"
+                        onClick={() => setEnabledCoreStages((prev) => ({ ...prev, 'Cable Laying': false }))}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200 bg-white cursor-pointer"
+                        title="Remove Stage 4"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Stage Deadline
-                    </label>
-                    <input
-                      type="date"
-                      value={cableDeadline}
-                      onChange={(e) => setCableDeadline(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Target (Meters)
+                      </label>
+                      <input
+                        type="number"
+                        min="10"
+                        step="50"
+                        value={cableTarget}
+                        onChange={(e) => setCableTarget(Math.max(10, parseInt(e.target.value) || 10))}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Stage Deadline
+                      </label>
+                      <input
+                        type="date"
+                        value={cableDeadline}
+                        onChange={(e) => setCableDeadline(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Stage 5: Splicing & Testing Commissioning */}
-              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900">5. Splicing & Testing</span>
-                  <span className="text-[11px] font-semibold text-slate-500">Closures & Joints</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Target (Points)
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={splicingTarget}
-                      onChange={(e) => setSplicingTarget(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
-                    />
+              {enabledCoreStages['Splicing & Testing Commissioning'] && (
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900">5. Splicing &amp; Testing</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">Closures &amp; Joints</span>
+                      <button
+                        type="button"
+                        onClick={() => setEnabledCoreStages((prev) => ({ ...prev, 'Splicing & Testing Commissioning': false }))}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200 bg-white cursor-pointer"
+                        title="Remove Stage 5"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
-                      Stage Deadline
-                    </label>
-                    <input
-                      type="date"
-                      value={splicingDeadline}
-                      onChange={(e) => setSplicingDeadline(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Target (Points)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={splicingTarget}
+                        onChange={(e) => setSplicingTarget(Math.max(1, parseInt(e.target.value) || 1))}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">
+                        Stage Deadline
+                      </label>
+                      <input
+                        type="date"
+                        value={splicingDeadline}
+                        onChange={(e) => setSplicingDeadline(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {customMilestones.map((cm, idx) => (
                 <div key={cm.id} className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/40 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-blue-950">{6 + idx}. Additional Task</span>
+                    <span className="font-bold text-blue-950">{activeCoreStages.length + 1 + idx}. Additional Task</span>
                     <button
                       type="button"
                       onClick={() => setCustomMilestones((prev) => prev.filter((item) => item.id !== cm.id))}
-                      className="p-1 rounded text-rose-600 hover:bg-rose-100"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold text-rose-600 hover:bg-rose-100 border border-rose-200 bg-white cursor-pointer"
                       title="Remove milestone stage"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3 h-3" />
+                      <span>Remove</span>
                     </button>
                   </div>
                   <div>
@@ -1402,6 +1497,28 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
               ))}
 
             </div>
+
+            {removedCoreStages.length > 0 && (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Removed stages (click to restore):
+                </span>
+                {removedCoreStages.map((stg) => {
+                  const stageNum = MILESTONE_STAGES.indexOf(stg) + 1;
+                  return (
+                    <button
+                      key={stg}
+                      type="button"
+                      onClick={() => setEnabledCoreStages((prev) => ({ ...prev, [stg]: true }))}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-[11px] font-semibold text-slate-700 hover:text-blue-700 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3 text-blue-600" />
+                      <span>{stageNum}. {stg}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Modal Actions Footer */}

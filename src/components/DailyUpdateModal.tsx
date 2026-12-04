@@ -177,9 +177,11 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
       if (defaultStage && targetProj.milestones[defaultStage]) {
         setStage(defaultStage);
       } else {
-        // Pick first incomplete stage if available, else Digging Hole
+        // Pick first incomplete active stage if available, else first active stage
+        const activeStages = getProjectMilestoneStages(targetProj);
         const firstIncomplete =
-          MILESTONE_STAGES.find((s) => (targetProj.milestones[s]?.percentage ?? 0) < 100) ||
+          activeStages.find((s) => (targetProj.milestones[s]?.percentage ?? 0) < 100) ||
+          activeStages[0] ||
           'Digging Hole';
         setStage(firstIncomplete);
       }

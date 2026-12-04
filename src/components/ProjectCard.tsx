@@ -21,7 +21,7 @@ import { PROJECT_STATUS_METAS } from '../data/projectStatus';
 import { getProjectStartEnd } from './SabahMap';
 import { calculateDistanceKm, formatDistanceSpan } from '../utils/geo';
 import { computeWorkMilestoneTotals } from '../utils/stageAccumulation';
-import { evaluateRfsAlertForProject, MILESTONE_STAGES } from '../utils/alertEngine';
+import { evaluateRfsAlertForProject, getProjectMilestoneStages } from '../utils/alertEngine';
 import { computeProjectPoSummary, getPoStatusBadgeClass, getPoProgressBadgeClass } from '../utils/poUtils';
 
 interface ProjectCardProps {
@@ -66,8 +66,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   onOpenDailyUpdate,
   onEditProject
 }) => {
-  // Count overdue stages
-  const stagesList: StandardMilestoneStage[] = MILESTONE_STAGES;
+  // Active milestone stages for this project
+  const stagesList: MilestoneStage[] = getProjectMilestoneStages(project);
 
   const milestoneTotals = computeWorkMilestoneTotals(project);
   const rfsAlert = evaluateRfsAlertForProject(project);
@@ -308,7 +308,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           </p>
           <span
             className="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200"
-            title={`Sum of all ${MILESTONE_STAGES.length} work milestone stages: ${milestoneTotals.sumPercentages}% / ${milestoneTotals.maxPossibleSum}%`}
+            title={`Sum of all ${stagesList.length} work milestone stages: ${milestoneTotals.sumPercentages}% / ${milestoneTotals.maxPossibleSum}%`}
           >
             Total: {milestoneTotals.totalCompletionPercentage}% ({milestoneTotals.sumPercentages}/{milestoneTotals.maxPossibleSum}%)
           </span>
@@ -319,7 +319,11 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           if (!m) return null;
 
           const isDone = m.percentage >= 100;
-          const config = STAGE_CONFIG[stageName];
+          const config = STAGE_CONFIG[stageName as StandardMilestoneStage] || {
+            iconColor: 'text-cyan-700',
+            barColor: 'bg-cyan-600',
+            shortLabel: stageName
+          };
 
           return (
             <div key={stageName} className="space-y-1">

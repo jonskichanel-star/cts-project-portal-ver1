@@ -133,13 +133,14 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
   };
 
   // Card 1: New PO Upload Form State
+  const [newPoSiteName, setNewPoSiteName] = useState<string>('');
   const [newPoNumber, setNewPoNumber] = useState<string>('');
   const [newPoDate, setNewPoDate] = useState<string>(todayStr);
   const [newPoTotalValue, setNewPoTotalValue] = useState<string>('');
   const [newPoRfsDate, setNewPoRfsDate] = useState<string>('');
   const [newPoVendor, setNewPoVendor] = useState<string>(contractors[0] || '');
   const [customVendorName, setCustomVendorName] = useState<string>('');
-  const [newPoRemarks, setNewPoRemarks] = useState<string>('');
+  const [newPoLinkName, setNewPoLinkName] = useState<string>('');
   const [newPoPdfName, setNewPoPdfName] = useState<string>('');
   const [newPoPdfSizeBytes, setNewPoPdfSizeBytes] = useState<number>(0);
   const [newPoPdfDataUrl, setNewPoPdfDataUrl] = useState<string>('');
@@ -236,11 +237,13 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
 
       const payload = (await res.json().catch(() => ({}))) as {
         extracted?: {
+          siteName?: string;
           poNumber?: string;
           poDate?: string;
           poTotalValue?: string;
           deliveryOrRfsDate?: string;
           vendor?: string;
+          linkName?: string;
           summaryNotes?: string;
         };
         notice?: string;
@@ -254,16 +257,25 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
       }
 
       const {
+        siteName = '',
         poNumber = '',
         poDate = '',
         poTotalValue = '',
         deliveryOrRfsDate = '',
         vendor = '',
+        linkName = '',
         summaryNotes = ''
       } = payload.extracted;
 
       const capturedFields: string[] = [];
       const missingFields: string[] = [];
+
+      if (siteName.trim()) {
+        setNewPoSiteName(siteName.trim());
+        capturedFields.push('Site Name');
+      } else {
+        missingFields.push('Site Name');
+      }
 
       if (poNumber.trim()) {
         setNewPoNumber(poNumber.trim());
@@ -308,8 +320,11 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
         missingFields.push('Vendor');
       }
 
-      if (summaryNotes.trim()) {
-        setNewPoRemarks((prev) => (prev.trim() ? prev : summaryNotes.trim()));
+      if (linkName.trim()) {
+        setNewPoLinkName(linkName.trim());
+        capturedFields.push('Link Name');
+      } else {
+        missingFields.push('Link Name');
       }
 
       setPoAnalysisSummary({
@@ -444,40 +459,45 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
     }
 
     const formattedValue = formatRmCurrency(rawAmount);
+    const cleanSiteName = newPoSiteName.trim();
+    const cleanLinkName = newPoLinkName.trim();
 
     onUploadFinancePo({
+      siteName: cleanSiteName || undefined,
       poNumber: cleanPoNum,
+      linkName: cleanLinkName || undefined,
       poDate: newPoDate,
       poTotalValue: formattedValue,
       rfsDate: newPoRfsDate,
       vendor: resolvedVendor,
-      remarks: newPoRemarks.trim() || undefined,
       poDocumentName: newPoPdfName,
       poDocumentSizeBytes: newPoPdfSizeBytes || undefined,
       poDocumentDataUrl: newPoPdfDataUrl
     });
 
+    setNewPoSiteName('');
     setNewPoNumber('');
     setNewPoTotalValue('');
     setNewPoRfsDate('');
-    setNewPoRemarks('');
+    setNewPoLinkName('');
     handleRemoveNewPoPdf();
     if (newPoVendor === '__CUSTOM__') {
       setCustomVendorName('');
     }
     setNewPoSuccessNotice(
-      `Registered ${cleanPoNum} (${formattedValue} · ${resolvedVendor}) with PDF "${newPoPdfName}" — now available in CTS Project Dashboard PO dropdown.`
+      `Registered ${cleanPoNum}${cleanSiteName ? ` · ${cleanSiteName}` : ''} (${formattedValue} · ${resolvedVendor}) with PDF "${newPoPdfName}" — now available in CTS Project Dashboard PO dropdown.`
     );
   };
 
   const handleResetNewPoForm = () => {
+    setNewPoSiteName('');
     setNewPoNumber('');
     setNewPoDate(todayStr);
     setNewPoTotalValue('');
     setNewPoRfsDate('');
     setNewPoVendor(contractors[0] || '');
     setCustomVendorName('');
-    setNewPoRemarks('');
+    setNewPoLinkName('');
     handleRemoveNewPoPdf();
     setNewPoError(null);
     setNewPoSuccessNotice(null);
@@ -547,18 +567,19 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
       dataLines.forEach((line) => {
         const cols = splitCsvLine(line);
         if (cols.length < 5) return;
-        const [poNumRaw, poDateRaw, poValRaw, rfsRaw, vendorRaw, remarksRaw] = cols;
+        const [poNumRaw, poDateRaw, poValRaw, rfsRaw, vendorRaw, linkNameRaw, siteNameRaw] = cols;
         const poNum = (poNumRaw || '').trim();
         const amt = parsePoAmount(poValRaw);
         if (!poNum || existingSet.has(poNum.toLowerCase()) || amt <= 0) return;
         existingSet.add(poNum.toLowerCase());
         parsedItems.push({
+          siteName: siteNameRaw?.trim() || undefined,
           poNumber: poNum,
           poDate: (poDateRaw || todayStr).trim(),
           poTotalValue: formatRmCurrency(amt),
           rfsDate: (rfsRaw || todayStr).trim(),
           vendor: (vendorRaw || contractors[0] || 'Vendor').trim(),
-          remarks: remarksRaw?.trim() || undefined
+          linkName: linkNameRaw?.trim() || undefined
         });
       });
 
@@ -1528,7 +1549,7 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
                       <p className="text-[11px] text-slate-600 mt-1">
                         Upload the official Purchase Order PDF (.pdf, max 4 MB). The system will automatically analyze the PO and capture{' '}
                         <strong className="text-slate-800">
-                          Purchase Order Number, Purchase Order Date, Purchase Order Total Value, Delivery Date / RFS Date &amp; Vendor
+                          Site Name, Purchase Order Number, Purchase Order Date, Purchase Order Total Value, Delivery Date / RFS Date, Vendor &amp; Link Name
                         </strong>{' '}
                         to auto-fill the form below.
                       </p>
@@ -1622,7 +1643,7 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
                     <div className="px-3.5 py-2.5 rounded-lg bg-white border border-emerald-300 text-xs font-semibold text-emerald-900 flex items-center gap-2.5 shadow-2xs">
                       <Loader2 className="w-4 h-4 text-emerald-600 animate-spin shrink-0" />
                       <span>
-                        Analyzing PO PDF &ldquo;{newPoPdfName}&rdquo; — capturing Purchase Order Number, Purchase Order Date, Purchase Order Total Value, Delivery Date / RFS Date &amp; Vendor...
+                        Analyzing PO PDF &ldquo;{newPoPdfName}&rdquo; — capturing Site Name, Purchase Order Number, Purchase Order Date, Purchase Order Total Value, Delivery Date / RFS Date, Vendor &amp; Link Name...
                       </span>
                     </div>
                   )}
@@ -1653,7 +1674,7 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
                         <div className="flex items-center gap-1.5 font-bold text-emerald-800">
                           <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                           <span>
-                            PO PDF Analyzed — Auto-Filled {poAnalysisSummary.capturedFields.length} of 5 Fields
+                            PO PDF Analyzed — Auto-Filled {poAnalysisSummary.capturedFields.length} of 7 Fields
                           </span>
                         </div>
                         <span className="text-[11px] text-slate-500">
@@ -1698,7 +1719,24 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div>
+                      <label
+                        htmlFor="input-finance-new-po-site-name"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Site Name
+                      </label>
+                      <input
+                        id="input-finance-new-po-site-name"
+                        type="text"
+                        value={newPoSiteName}
+                        onChange={(e) => setNewPoSiteName(e.target.value)}
+                        placeholder="e.g. KK Industrial Park / SBH0123"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                      />
+                    </div>
+
                     <div>
                       <label
                         htmlFor="input-finance-new-po-number"
@@ -1799,15 +1837,23 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <input
-                    id="input-finance-new-po-remarks"
-                    type="text"
-                    value={newPoRemarks}
-                    onChange={(e) => setNewPoRemarks(e.target.value)}
-                    placeholder="Optional PO reference or issuance notes..."
-                    className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-800 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-                  />
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="flex-1">
+                    <label
+                      htmlFor="input-finance-new-po-link-name"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      Link Name
+                    </label>
+                    <input
+                      id="input-finance-new-po-link-name"
+                      type="text"
+                      value={newPoLinkName}
+                      onChange={(e) => setNewPoLinkName(e.target.value)}
+                      placeholder="Auto-captured Link Name from PO (e.g. Site A - Site B)..."
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                    />
+                  </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       id="btn-finance-clear-new-po-form"
@@ -1849,20 +1895,24 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-500">
-                          <th className="py-2 pr-3">PO Number</th>
+                          <th className="py-2 pr-3">Site Name</th>
+                          <th className="py-2 px-3">PO Number</th>
                           <th className="py-2 px-3">PO Date</th>
                           <th className="py-2 px-3 text-right">PO Total Value</th>
                           <th className="py-2 px-3">Delivery / RFS Date</th>
                           <th className="py-2 px-3">Vendor</th>
                           <th className="py-2 px-3">PO PDF Document</th>
-                          <th className="py-2 px-3">Notes</th>
+                          <th className="py-2 px-3">Link Name</th>
                           <th className="py-2 pl-3 text-right">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
                         {unlinkedNewPos.map((po) => (
                           <tr key={po.id} className="hover:bg-slate-50">
-                            <td className="py-2.5 pr-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                            <td className="py-2.5 pr-3 font-semibold text-slate-800 max-w-[180px] truncate" title={po.siteName || ''}>
+                              {po.siteName || '—'}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
                               {po.poNumber}
                             </td>
                             <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
@@ -1943,8 +1993,8 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
                                 <span className="text-slate-400">—</span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-slate-500 max-w-[200px] truncate">
-                              {po.remarks || '—'}
+                            <td className="py-2.5 px-3 text-slate-600 max-w-[200px] truncate" title={po.linkName || po.remarks || ''}>
+                              {po.linkName || po.remarks || '—'}
                             </td>
                             <td className="py-2.5 pl-3 text-right whitespace-nowrap">
                               <button

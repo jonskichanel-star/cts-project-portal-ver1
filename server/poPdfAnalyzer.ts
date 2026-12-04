@@ -2,11 +2,13 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { extractImages, extractText, getDocumentProxy } from 'unpdf';
 
 export interface ExtractedPoFields {
+  siteName: string;
   poNumber: string;
   poDate: string;
   poTotalValue: string;
   deliveryOrRfsDate: string;
   vendor: string;
+  linkName: string;
   summaryNotes: string;
 }
 
@@ -290,7 +292,51 @@ function parsePoFieldsFromPlainText(
     }
   }
 
-  // 6. Optional brief summary note
+  // 6. Site Name
+  let siteName = '';
+  const sitePatterns = [
+    /(?:Site\s+Name|Project\s+Site|Site\s+ID\s*(?:&|\/)\s*Name|Site\s+Location|Delivery\s+Site|Station\s+Name)\s*[:\-]\s*([^\n]{2,140})/i,
+    /(?:Site\s+Name|Project\s+Site|Site\s+Location)\s*\n\s*([^\n]{2,140})/i,
+    /(?:^|\n)\s*Site\s*[:\-]\s*([^\n]{2,140})/i
+  ];
+  for (const regex of sitePatterns) {
+    const match = joinedText.match(regex);
+    if (match?.[1]) {
+      const cleanedSite = match[1]
+        .replace(/\b(?:PO\s*No|PO\s*Date|Delivery\s*Date|RFS\s*Date|Link\s*Name|Vendor|Total)\b.*$/i, '')
+        .trim()
+        .replace(/[;,:\-]+$/, '')
+        .trim();
+      if (cleanedSite.length >= 2 && !isBuyerCompanyName(cleanedSite)) {
+        siteName = cleanedSite.slice(0, 200);
+        break;
+      }
+    }
+  }
+
+  // 7. Link Name
+  let linkName = '';
+  const linkPatterns = [
+    /(?:Link\s+Name|Fibre\s+Link|Fiber\s+Link|Optical\s+Link|Link\s+Description|Link\s*\/\s*Route|Route\s+Name|Span\s+Name)\s*[:\-]\s*([^\n]{2,180})/i,
+    /(?:Link\s+Name|Fibre\s+Link|Fiber\s+Link|Link\s+Description)\s*\n\s*([^\n]{2,180})/i,
+    /(?:^|\n)\s*(?:Link|Route|Span)\s*[:\-]\s*([^\n]{2,180})/i
+  ];
+  for (const regex of linkPatterns) {
+    const match = joinedText.match(regex);
+    if (match?.[1]) {
+      const cleanedLink = match[1]
+        .replace(/\b(?:PO\s*No|PO\s*Date|Delivery\s*Date|RFS\s*Date|Site\s*Name|Vendor|Total)\b.*$/i, '')
+        .trim()
+        .replace(/[;,:\-]+$/, '')
+        .trim();
+      if (cleanedLink.length >= 2) {
+        linkName = cleanedLink.slice(0, 220);
+        break;
+      }
+    }
+  }
+
+  // 8. Optional brief summary note
   let summaryNotes = '';
   const scopeMatch = joinedText.match(
     /(?:Subject|Project|Description|Scope|Title)\s*[:\-]\s*([^\n]{4,140})/i
@@ -300,11 +346,13 @@ function parsePoFieldsFromPlainText(
   }
 
   return {
+    siteName,
     poNumber,
     poDate,
     poTotalValue,
     deliveryOrRfsDate,
     vendor,
+    linkName,
     summaryNotes
   };
 }
@@ -319,11 +367,13 @@ async function extractPoFieldsFromPdfBuffer(
   if (!rawText) {
     return {
       extracted: {
+        siteName: '',
         poNumber: '',
         poDate: '',
         poTotalValue: '',
         deliveryOrRfsDate: '',
         vendor: '',
+        linkName: '',
         summaryNotes: ''
       },
       hasTextLayer: false,
@@ -332,11 +382,13 @@ async function extractPoFieldsFromPdfBuffer(
   }
   const extracted = parsePoFieldsFromPlainText(rawText, knownVendors);
   const capturedCount = [
+    extracted.siteName,
     extracted.poNumber,
     extracted.poDate,
     extracted.poTotalValue,
     extracted.deliveryOrRfsDate,
-    extracted.vendor
+    extracted.vendor,
+    extracted.linkName
   ].filter(Boolean).length;
 
   return { extracted, hasTextLayer: true, capturedCount };
@@ -501,11 +553,13 @@ async function extractRawTextFromPdf(pdfBase64: string): Promise<string> {
 
 function normalizeParsedPo(parsed: Partial<ExtractedPoFields>): ExtractedPoFields {
   return {
+    siteName: String(parsed.siteName ?? '').trim().slice(0, 200),
     poNumber: String(parsed.poNumber ?? '').trim(),
     poDate: normalizeIsoDate(String(parsed.poDate ?? '')),
     poTotalValue: String(parsed.poTotalValue ?? '').trim(),
     deliveryOrRfsDate: normalizeIsoDate(String(parsed.deliveryOrRfsDate ?? '')),
     vendor: String(parsed.vendor ?? '').trim(),
+    linkName: String(parsed.linkName ?? '').trim().slice(0, 220),
     summaryNotes: String(parsed.summaryNotes ?? '').trim()
   };
 }
@@ -558,13 +612,15 @@ async function analyzePoPdfWithRetry(
 
   const prompt = [
     'You are a Finance Purchase Order (PO) document extraction assistant for a Malaysian telecommunications company (CTS / Celcom Timur Sabah).',
-    'Analyze the attached Purchase Order document (including scanned images, stamps, or tables) carefully and extract ONLY the exact values for these 5 required fields:',
-    '1. poNumber: The Purchase Order Number (e.g., CTS-PO-26-04-058, PO-2026-1234, 4500012345, CTS/PO/...).',
-    '2. poDate: The Purchase Order Date / Issue Date / Document Date in strictly YYYY-MM-DD format.',
-    '3. poTotalValue: The Purchase Order Total Value / Grand Total / Net Total (including SST/tax if grand total is shown). Include currency symbol like "RM 250,000.00" or numeric amount.',
-    '4. deliveryOrRfsDate: The Delivery Date, RFS Date, Required Delivery Date, Target Completion Date, or Required By Date in strictly YYYY-MM-DD format.',
-    '5. vendor: The Vendor / Supplier / Contractor company name to whom the Purchase Order is issued (NOT the buyer/issuer Celcom Timur Sabah / CTS).',
-    '6. summaryNotes: Optional concise 1-line summary of the PO reference/scope if visible (max 140 characters).',
+    'Analyze the attached Purchase Order document (including scanned images, stamps, or tables) carefully and extract ONLY the exact values for these 7 fields:',
+    '1. siteName: The Site Name, Project Site, Site ID & Name, Tower/POP/Exchange/Building Site, or Delivery Site location referenced on the PO (NOT the buyer company name Celcom Timur Sabah / CTS).',
+    '2. poNumber: The Purchase Order Number (e.g., CTS-PO-26-04-058, PO-2026-1234, 4500012345, CTS/PO/...).',
+    '3. poDate: The Purchase Order Date / Issue Date / Document Date in strictly YYYY-MM-DD format.',
+    '4. poTotalValue: The Purchase Order Total Value / Grand Total / Net Total (including SST/tax if grand total is shown). Include currency symbol like "RM 250,000.00" or numeric amount.',
+    '5. deliveryOrRfsDate: The Delivery Date, RFS Date, Required Delivery Date, Target Completion Date, or Required By Date in strictly YYYY-MM-DD format.',
+    '6. vendor: The Vendor / Supplier / Contractor company name to whom the Purchase Order is issued (NOT the buyer/issuer Celcom Timur Sabah / CTS).',
+    '7. linkName: The Link Name, Fiber Link, Transmission Link, Route / Span name (e.g., "Site A - Site B", "KK Bypass - Tuaran", or the link/corridor description listed in the PO subject, header, or line items).',
+    '8. summaryNotes: Optional concise 1-line summary of the PO scope if visible (max 140 characters).',
     vendorHint,
     `File name for reference: ${fileName || 'purchase-order.pdf'}.`,
     'If a specific field cannot be found anywhere in the document, return an empty string "" for that field. Do not invent or guess values.'
@@ -572,11 +628,15 @@ async function analyzePoPdfWithRetry(
     .filter(Boolean)
     .join('\n');
 
-  const plainJsonPrompt = `${prompt}\nReturn ONLY a raw JSON object with exact keys: poNumber, poDate, poTotalValue, deliveryOrRfsDate, vendor, summaryNotes.`;
+  const plainJsonPrompt = `${prompt}\nReturn ONLY a raw JSON object with exact keys: siteName, poNumber, poDate, poTotalValue, deliveryOrRfsDate, vendor, linkName, summaryNotes.`;
 
   const responseSchema = {
     type: Type.OBJECT,
     properties: {
+      siteName: {
+        type: Type.STRING,
+        description: 'Site Name, Project Site, or Delivery Site location referenced on the PO, or empty string if absent.'
+      },
       poNumber: {
         type: Type.STRING,
         description: 'Purchase Order Number extracted from the PDF, or empty string if absent.'
@@ -598,17 +658,24 @@ async function analyzePoPdfWithRetry(
         type: Type.STRING,
         description: 'Vendor / supplier / contractor company name receiving the PO, or empty string if absent.'
       },
+      linkName: {
+        type: Type.STRING,
+        description:
+          'Link Name, Fiber Link, Route, or Span description (e.g. Site A - Site B) extracted from the PO, or empty string if absent.'
+      },
       summaryNotes: {
         type: Type.STRING,
         description: 'Optional brief 1-line summary of PO description/project scope.'
       }
     },
     required: [
+      'siteName',
       'poNumber',
       'poDate',
       'poTotalValue',
       'deliveryOrRfsDate',
       'vendor',
+      'linkName',
       'summaryNotes'
     ]
   };

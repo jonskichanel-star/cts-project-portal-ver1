@@ -17,15 +17,18 @@ export const STAGE_WEIGHTS: Record<StandardMilestoneStage, number> = {
 };
 
 /**
- * Returns the ordered list of milestone stages for a project:
- * the 5 core stages followed by any additional custom stages defined on the project.
+ * Returns the ordered list of active milestone stages for a project:
+ * the enabled core stages (in Stage 1-5 order) followed by any additional custom stages defined on the project.
  */
 export function getProjectMilestoneStages(project?: TelecomProject | null): MilestoneStage[] {
   if (!project?.milestones) return [...MILESTONE_STAGES];
-  const extraStages = Object.keys(project.milestones).filter(
+  const presentKeys = Object.keys(project.milestones);
+  if (presentKeys.length === 0) return [...MILESTONE_STAGES];
+  const corePresent = MILESTONE_STAGES.filter((stage) => stage in project.milestones);
+  const extraStages = presentKeys.filter(
     (k) => !(MILESTONE_STAGES as string[]).includes(k)
   );
-  return [...MILESTONE_STAGES, ...extraStages];
+  return [...corePresent, ...extraStages];
 }
 
 export const RFS_MAJOR_THRESHOLD_DAYS = 30;
