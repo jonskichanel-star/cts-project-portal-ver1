@@ -270,6 +270,18 @@ function sanitizeCheckInOutLogForFirestore(log: ContractorCheckInOutLog): Contra
   )
     ? log.weatherCondition
     : 'Sunny';
+  const sanitizedWorkers = Array.isArray(log.workersOnSite)
+    ? log.workersOnSite
+        .slice(0, 30)
+        .map((w, idx) => ({
+          id: clampString(w?.id, 60, `wrk-${idx + 1}`),
+          name: clampString(w?.name, 120),
+          cidb: clampString(w?.cidb, 80),
+          wahSerialNumber: clampString(w?.wahSerialNumber, 80),
+          sespNtsp: clampString(w?.sespNtsp, 80)
+        }))
+        .filter((w) => w.name || w.cidb || w.wahSerialNumber || w.sespNtsp)
+    : undefined;
   return stripUndefinedDeep({
     id: clampString(log.id, 80, `cio-${Date.now()}`),
     projectId: clampString(log.projectId, 100),
@@ -280,7 +292,14 @@ function sanitizeCheckInOutLogForFirestore(log: ContractorCheckInOutLog): Contra
     technician: clampString(log.technician, 120),
     weatherCondition: validWeather,
     remarks: clampString(log.remarks, 800),
-    isSynced: Boolean(log.isSynced)
+    isSynced: Boolean(log.isSynced),
+    ptwDocumentName: clampOptionalString(log.ptwDocumentName, 200),
+    ptwDocumentSizeBytes:
+      typeof log.ptwDocumentSizeBytes === 'number' && log.ptwDocumentSizeBytes >= 0
+        ? log.ptwDocumentSizeBytes
+        : undefined,
+    ptwDocumentType: clampOptionalString(log.ptwDocumentType, 100),
+    workersOnSite: sanitizedWorkers && sanitizedWorkers.length > 0 ? sanitizedWorkers : undefined
   });
 }
 
@@ -854,11 +873,20 @@ export function mergeLocalMediaIntoProjects(
       return localMatch?.fileDataUrl ? { ...docItem, fileDataUrl: localMatch.fileDataUrl } : docItem;
     });
 
+    const mergedCheckInOutLogs = (cp.checkInOutLogs || []).map((logItem) => {
+      if (logItem.ptwDocumentDataUrl) return logItem;
+      const localMatch = (local.checkInOutLogs || []).find((ll) => ll.id === logItem.id);
+      return localMatch?.ptwDocumentDataUrl
+        ? { ...logItem, ptwDocumentDataUrl: localMatch.ptwDocumentDataUrl }
+        : logItem;
+    });
+
     return {
       ...cp,
       poDocumentDataUrl: cp.poDocumentDataUrl || local.poDocumentDataUrl,
       photos: mergedPhotos,
-      handoverDocuments: mergedHandoverDocs.length > 0 ? mergedHandoverDocs : cp.handoverDocuments
+      handoverDocuments: mergedHandoverDocs.length > 0 ? mergedHandoverDocs : cp.handoverDocuments,
+      checkInOutLogs: mergedCheckInOutLogs.length > 0 ? mergedCheckInOutLogs : cp.checkInOutLogs
     };
   });
 }

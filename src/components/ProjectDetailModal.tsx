@@ -9,7 +9,8 @@ import {
   WayleaveTracking,
   WayleaveUpdateLog,
   AdditionalPermitAuthority,
-  FinanceUploadedPo
+  FinanceUploadedPo,
+  ContractorCheckInOutLog
 } from '../types';
 import { getProjectMilestoneStages } from '../utils/alertEngine';
 import { 
@@ -49,7 +50,9 @@ import {
   Cloud,
   CloudRain,
   CloudLightning,
-  Wind
+  Wind,
+  Users,
+  ShieldCheck
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -178,6 +181,8 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   const [selectedPhotoForZoom, setSelectedPhotoForZoom] = useState<SitePhoto | null>(null);
   const [poPdfPreviewBlobUrl, setPoPdfPreviewBlobUrl] = useState<string | null>(null);
   const [isPoPdfPreviewOpen, setIsPoPdfPreviewOpen] = useState<boolean>(false);
+  const [previewPtwLog, setPreviewPtwLog] = useState<ContractorCheckInOutLog | null>(null);
+  const [ptwPreviewBlobUrl, setPtwPreviewBlobUrl] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -186,6 +191,14 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
       }
     };
   }, [poPdfPreviewBlobUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (ptwPreviewBlobUrl) {
+        URL.revokeObjectURL(ptwPreviewBlobUrl);
+      }
+    };
+  }, [ptwPreviewBlobUrl]);
 
   const handleOpenProjectPoPdf = () => {
     if (!project?.poDocumentDataUrl) return;
@@ -203,6 +216,31 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
     }
     setPoPdfPreviewBlobUrl(null);
     setIsPoPdfPreviewOpen(false);
+  };
+
+  const handleOpenPtwPreview = (log: ContractorCheckInOutLog) => {
+    if (!log.ptwDocumentDataUrl) return;
+    if (ptwPreviewBlobUrl) {
+      URL.revokeObjectURL(ptwPreviewBlobUrl);
+      setPtwPreviewBlobUrl(null);
+    }
+    const isPdf =
+      (log.ptwDocumentType || '').toLowerCase().includes('pdf') ||
+      (log.ptwDocumentName || '').toLowerCase().endsWith('.pdf') ||
+      log.ptwDocumentDataUrl.startsWith('data:application/pdf');
+    if (isPdf) {
+      const blobUrl = createPdfBlobUrl(log.ptwDocumentDataUrl);
+      setPtwPreviewBlobUrl(blobUrl);
+    }
+    setPreviewPtwLog(log);
+  };
+
+  const handleClosePtwPreview = () => {
+    if (ptwPreviewBlobUrl) {
+      URL.revokeObjectURL(ptwPreviewBlobUrl);
+    }
+    setPtwPreviewBlobUrl(null);
+    setPreviewPtwLog(null);
   };
 
   // Editing deadline state
@@ -619,11 +657,11 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[#0B1424]/70 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-white text-slate-900 rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border border-white/25">
+      <div className="bg-white text-slate-900 rounded-2xl max-w-5xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border border-white/25">
         
         {/* Header Strip */}
-        <div className="p-5 border-b border-slate-200 bg-[#F7F9FC] flex items-start justify-between gap-4">
-          <div className="flex-1">
+        <div className="shrink-0 p-5 border-b border-slate-200 bg-[#F7F9FC] flex items-start justify-between gap-4">
+          <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-1.5 flex-wrap">
               <span className="px-2.5 py-0.5 rounded text-xs font-bold bg-slate-900 text-white font-mono tracking-wider">
                 {project.code}
@@ -675,7 +713,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
             </h2>
 
             {project.description && (
-              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed bg-white/70 p-2.5 rounded-lg border border-slate-200">
+              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed bg-white/70 p-2.5 rounded-lg border border-slate-200 max-h-24 overflow-y-auto">
                 {project.description}
               </p>
             )}
@@ -781,51 +819,52 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
         </div>
 
         {/* Oversight Tabs */}
-        <div className="px-5 border-b border-slate-200 bg-white flex items-center gap-5 overflow-x-auto text-xs font-semibold">
+        <div className="shrink-0 px-5 border-b border-slate-200 bg-white flex items-center gap-6 overflow-x-auto text-xs sm:text-sm font-semibold min-h-[50px]">
           <button
             onClick={() => setActiveTab('overview')}
-            className={`py-3 border-b-2 transition-colors whitespace-nowrap ${
+            className={`shrink-0 py-3.5 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'overview'
-                ? 'border-blue-600 text-blue-600 font-bold'
+                ? 'border-blue-600 text-blue-700 font-bold'
                 : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
-            Milestone Oversight & Deadlines
+            <Calendar className="w-4 h-4 shrink-0" />
+            <span>Milestone Oversight &amp; Deadlines</span>
           </button>
 
           <button
             onClick={() => setActiveTab('monitoring')}
-            className={`py-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            className={`shrink-0 py-3.5 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'monitoring'
-                ? 'border-blue-600 text-blue-600 font-bold'
+                ? 'border-blue-600 text-blue-700 font-bold'
                 : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
-            <TrendingUp className="w-3.5 h-3.5" />
+            <TrendingUp className="w-4 h-4 shrink-0" />
             <span>Day-by-Day Accumulative</span>
           </button>
 
           <button
             onClick={() => setActiveTab('photos')}
-            className={`py-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            className={`shrink-0 py-3.5 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'photos'
-                ? 'border-blue-600 text-blue-600 font-bold'
+                ? 'border-blue-600 text-blue-700 font-bold'
                 : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
-            <Camera className="w-3.5 h-3.5" />
+            <Camera className="w-4 h-4 shrink-0" />
             <span>Site Photos ({project.photos?.length || 0})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('logs')}
-            className={`py-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            className={`shrink-0 py-3.5 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'logs'
-                ? 'border-blue-600 text-blue-600 font-bold'
+                ? 'border-blue-600 text-blue-700 font-bold'
                 : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
-            <Clock className="w-3.5 h-3.5" />
+            <Clock className="w-4 h-4 shrink-0" />
             <span>Daily Updates Log ({project.recentUpdates?.length || 0})</span>
           </button>
         </div>
@@ -836,6 +875,22 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
           {/* TAB 1: OVERVIEW & MILESTONES */}
           {activeTab === 'overview' && (
             <div className="space-y-5">
+              {/* Prominent Section Title Banner */}
+              <div className="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-200/80">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-700">
+                    <Calendar className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">
+                      Milestone Oversight &amp; Deadlines
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Site progress summary, RFS target tracking, PO/wayleave status, Check-In/Out logs, and per-stage deadlines.
+                    </p>
+                  </div>
+                </div>
+              </div>
               
               {/* 1. Site Total Progress */}
               <div className="p-4 bg-white rounded-xl border border-slate-200">
@@ -2531,42 +2586,136 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                           return (
                             <div
                               key={log.id}
-                              className="p-3 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 text-xs"
+                              className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5 text-xs"
                             >
-                              <div className="space-y-1 min-w-0 flex-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
-                                      isCheckIn
-                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                        : 'bg-amber-50 text-amber-800 border-amber-200'
-                                    }`}
-                                  >
-                                    {isCheckIn ? (
-                                      <LogIn className="w-3 h-3" />
-                                    ) : (
-                                      <LogOut className="w-3 h-3" />
-                                    )}
-                                    <span>{isCheckIn ? 'Check In' : 'Check Out'}</span>
-                                  </span>
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[10.5px] font-semibold">
-                                    <WeatherIcon className="w-3 h-3" />
-                                    <span>{log.weatherCondition}</span>
-                                  </span>
-                                  <span className="font-semibold text-slate-800">
-                                    {log.technician}
-                                  </span>
-                                  <span className="text-[11px] text-slate-400">
-                                    ({log.contractor})
-                                  </span>
+                              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                                <div className="space-y-1 min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                                        isCheckIn
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                                      }`}
+                                    >
+                                      {isCheckIn ? (
+                                        <LogIn className="w-3 h-3" />
+                                      ) : (
+                                        <LogOut className="w-3 h-3" />
+                                      )}
+                                      <span>{isCheckIn ? 'Check In' : 'Check Out'}</span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[10.5px] font-semibold">
+                                      <WeatherIcon className="w-3 h-3" />
+                                      <span>{log.weatherCondition}</span>
+                                    </span>
+                                    <span className="font-semibold text-slate-800">
+                                      {log.technician}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      ({log.contractor})
+                                    </span>
+                                  </div>
+                                  <p className="text-slate-700 leading-relaxed whitespace-pre-wrap">
+                                    {log.remarks || 'No remarks provided.'}
+                                  </p>
                                 </div>
-                                <p className="text-slate-700 leading-relaxed whitespace-pre-wrap">
-                                  {log.remarks || 'No remarks provided.'}
-                                </p>
+                                <div className="text-right shrink-0 text-[11px] font-mono text-slate-500 tabular-nums">
+                                  <div>{formattedTime}</div>
+                                </div>
                               </div>
-                              <div className="text-right shrink-0 text-[11px] font-mono text-slate-500 tabular-nums">
-                                <div>{formattedTime}</div>
-                              </div>
+
+                              {/* Permit to Work (PTW) Attachment */}
+                              {log.ptwDocumentName && (
+                                <div className="px-2.5 py-2 rounded-lg bg-emerald-50/70 border border-emerald-200 flex items-center justify-between gap-2 flex-wrap">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                                    <div className="min-w-0">
+                                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 block">
+                                        Permit to Work (PTW)
+                                      </span>
+                                      <span className="text-xs font-semibold text-slate-900 truncate block">
+                                        {log.ptwDocumentName}
+                                        {log.ptwDocumentSizeBytes ? (
+                                          <span className="text-[10.5px] font-mono text-slate-500 ml-1.5">
+                                            ({formatPoDocSize(log.ptwDocumentSizeBytes)})
+                                          </span>
+                                        ) : null}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  {log.ptwDocumentDataUrl ? (
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenPtwPreview(log)}
+                                        className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Eye className="w-3 h-3" />
+                                        <span>View PTW</span>
+                                      </button>
+                                      <a
+                                        href={log.ptwDocumentDataUrl}
+                                        download={log.ptwDocumentName}
+                                        className="px-2 py-1 rounded-md bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold inline-flex items-center gap-1"
+                                      >
+                                        <Download className="w-3 h-3" />
+                                        <span>Download</span>
+                                      </a>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[10.5px] font-semibold text-emerald-800/80">
+                                      Recorded on site
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Workers on Site Table */}
+                              {log.workersOnSite && log.workersOnSite.length > 0 && (
+                                <div className="rounded-lg border border-slate-200 overflow-hidden bg-slate-50/70">
+                                  <div className="px-2.5 py-1.5 bg-slate-100 border-b border-slate-200 flex items-center gap-1.5">
+                                    <Users className="w-3.5 h-3.5 text-teal-700" />
+                                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-700">
+                                      Workers on Site ({log.workersOnSite.length})
+                                    </span>
+                                  </div>
+                                  <div className="overflow-x-auto">
+                                    <table className="w-full text-left text-[11px] border-collapse">
+                                      <thead>
+                                        <tr className="bg-white text-slate-500 border-b border-slate-200">
+                                          <th className="px-2.5 py-1.5 font-bold">#</th>
+                                          <th className="px-2.5 py-1.5 font-bold">Worker Name</th>
+                                          <th className="px-2.5 py-1.5 font-bold">CIDB</th>
+                                          <th className="px-2.5 py-1.5 font-bold">WAH Serial Number</th>
+                                          <th className="px-2.5 py-1.5 font-bold">SESP / NTSP</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-slate-200/80 bg-white">
+                                        {log.workersOnSite.map((worker, wIdx) => (
+                                          <tr key={worker.id || `${log.id}-w-${wIdx}`}>
+                                            <td className="px-2.5 py-1.5 font-mono text-slate-400">
+                                              {wIdx + 1}
+                                            </td>
+                                            <td className="px-2.5 py-1.5 font-semibold text-slate-900">
+                                              {worker.name || '-'}
+                                            </td>
+                                            <td className="px-2.5 py-1.5 font-mono text-slate-700">
+                                              {worker.cidb || '-'}
+                                            </td>
+                                            <td className="px-2.5 py-1.5 font-mono text-slate-700">
+                                              {worker.wahSerialNumber || '-'}
+                                            </td>
+                                            <td className="px-2.5 py-1.5 font-mono text-slate-700">
+                                              {worker.sespNtsp || '-'}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -3654,6 +3803,71 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                 src={poPdfPreviewBlobUrl || project.poDocumentDataUrl}
                 className="w-full h-[72vh] rounded-lg border border-slate-300 bg-white"
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Attached Permit to Work (PTW) Preview Modal */}
+      {previewPtwLog && previewPtwLog.ptwDocumentDataUrl && (
+        <div
+          id="modal-project-detail-ptw-preview"
+          className="fixed inset-0 z-60 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={handleClosePtwPreview}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="shrink-0 px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
+                  Permit to Work (PTW) · {project.code} · {previewPtwLog.date}
+                </span>
+                <h4 className="text-sm font-bold truncate flex items-center gap-2">
+                  <span className="truncate">
+                    {previewPtwLog.ptwDocumentName || 'Permit-to-Work'}
+                  </span>
+                  {previewPtwLog.ptwDocumentSizeBytes ? (
+                    <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                      ({formatPoDocSize(previewPtwLog.ptwDocumentSizeBytes)})
+                    </span>
+                  ) : null}
+                </h4>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={ptwPreviewBlobUrl || previewPtwLog.ptwDocumentDataUrl}
+                  download={previewPtwLog.ptwDocumentName || 'Permit-to-Work'}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleClosePtwPreview}
+                  className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  aria-label="Close PTW preview"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-slate-100 p-4 flex items-center justify-center min-h-[420px] overflow-auto">
+              {ptwPreviewBlobUrl ? (
+                <iframe
+                  title={`PTW - ${previewPtwLog.ptwDocumentName || 'Document'}`}
+                  src={ptwPreviewBlobUrl}
+                  className="w-full h-[72vh] rounded-lg border border-slate-300 bg-white"
+                />
+              ) : (
+                <img
+                  src={previewPtwLog.ptwDocumentDataUrl}
+                  alt={previewPtwLog.ptwDocumentName || 'Permit to Work'}
+                  className="max-w-full max-h-[72vh] rounded-lg border border-slate-300 bg-white object-contain"
+                />
+              )}
             </div>
           </div>
         </div>

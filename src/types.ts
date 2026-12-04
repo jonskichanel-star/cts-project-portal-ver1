@@ -250,6 +250,14 @@ export interface KmlPlacemark {
 
 export type WeatherOption = 'Sunny' | 'Rainy' | 'Stormy' | 'Cloudy' | 'High Wind';
 
+export interface SiteWorkerEntry {
+  id: string;
+  name: string;
+  cidb: string;
+  wahSerialNumber: string;
+  sespNtsp: string;
+}
+
 export interface ContractorCheckInOutLog {
   id: string;
   projectId: string;
@@ -261,6 +269,11 @@ export interface ContractorCheckInOutLog {
   weatherCondition: WeatherOption;
   remarks: string;
   isSynced: boolean;
+  ptwDocumentName?: string;
+  ptwDocumentSizeBytes?: number;
+  ptwDocumentType?: string;
+  ptwDocumentDataUrl?: string;
+  workersOnSite?: SiteWorkerEntry[];
 }
 
 export interface TelecomProject {

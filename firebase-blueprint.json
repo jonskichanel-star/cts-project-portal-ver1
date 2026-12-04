@@ -214,6 +214,7 @@
       "properties": {
         "id": { "type": "string", "maxLength": 100 },
         "ownerId": { "type": "string", "maxLength": 128 },
+        "siteName": { "type": "string", "maxLength": 250 },
         "poNumber": { "type": "string", "maxLength": 80 },
         "linkName": { "type": "string", "maxLength": 250 },
         "poDate": { "type": "string", "maxLength": 30 },

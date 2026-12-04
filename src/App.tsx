@@ -11,6 +11,7 @@ import {
   MilestoneProgress,
   DailyUpdateLog,
   ContractorCheckInOutLog,
+  SiteWorkerEntry,
   WeatherOption,
   WorkStageAlert, 
   QueuedOfflineAction, 
@@ -1487,11 +1488,28 @@ export default function App() {
       technician: string;
       weatherCondition: WeatherOption;
       remarks: string;
+      ptwDocumentName?: string;
+      ptwDocumentSizeBytes?: number;
+      ptwDocumentType?: string;
+      ptwDocumentDataUrl?: string;
+      workersOnSite?: SiteWorkerEntry[];
     }
   ) => {
     const target = projects.find((p) => p.id === projectId);
     if (!target) return;
     if (activeContractorOrg && !isSameContractor(target.contractor, activeContractorOrg)) return;
+
+    const cleanedWorkers = Array.isArray(entry.workersOnSite)
+      ? entry.workersOnSite
+          .map((w, idx) => ({
+            id: w.id || `wrk-${Date.now()}-${idx + 1}`,
+            name: (w.name || '').trim(),
+            cidb: (w.cidb || '').trim(),
+            wahSerialNumber: (w.wahSerialNumber || '').trim(),
+            sespNtsp: (w.sespNtsp || '').trim()
+          }))
+          .filter((w) => w.name || w.cidb || w.wahSerialNumber || w.sespNtsp)
+      : [];
 
     const newLog: ContractorCheckInOutLog = {
       id: `cio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1503,7 +1521,12 @@ export default function App() {
       technician: entry.technician.trim() || target.leadTechnician || actorDisplayName,
       weatherCondition: entry.weatherCondition,
       remarks: entry.remarks.trim(),
-      isSynced: isOnline
+      isSynced: isOnline,
+      ptwDocumentName: entry.ptwDocumentName?.trim() || undefined,
+      ptwDocumentSizeBytes: entry.ptwDocumentSizeBytes,
+      ptwDocumentType: entry.ptwDocumentType?.trim() || undefined,
+      ptwDocumentDataUrl: entry.ptwDocumentDataUrl || undefined,
+      workersOnSite: cleanedWorkers.length > 0 ? cleanedWorkers : undefined
     };
 
     const updated = projects.map((p) => {
@@ -1526,6 +1549,16 @@ export default function App() {
       if (selectedProject && selectedProject.id === projectId) {
         setSelectedProject(refreshed);
       }
+      const detailParts: string[] = [];
+      if (entry.remarks.trim()) detailParts.push(entry.remarks.trim());
+      if (newLog.ptwDocumentName) detailParts.push(`PTW: ${newLog.ptwDocumentName}`);
+      if (cleanedWorkers.length > 0) {
+        detailParts.push(
+          `Workers on site (${cleanedWorkers.length}): ${cleanedWorkers
+            .map((w) => w.name || w.cidb || 'Worker')
+            .join(', ')}`
+        );
+      }
       void runFirebaseTask(async (user) => {
         await saveProjectToFirebase(
           user,
@@ -1541,13 +1574,13 @@ export default function App() {
           projectName: refreshed.name,
           contractor: refreshed.contractor,
           summary: `${entry.action === 'check_in' ? 'Checked In' : 'Checked Out'} at ${refreshed.code} (${entry.weatherCondition}) — ${newLog.technician}.`,
-          details: entry.remarks.trim() || undefined
+          details: detailParts.length > 0 ? detailParts.join(' | ') : undefined
         });
       });
     }
 
     showToast(
-      `${entry.action === 'check_in' ? 'Checked In' : 'Checked Out'} logged for ${target.code} (${entry.weatherCondition}).`,
+      `${entry.action === 'check_in' ? 'Checked In' : 'Checked Out'} logged for ${target.code} (${entry.weatherCondition}${cleanedWorkers.length > 0 ? `, ${cleanedWorkers.length} worker${cleanedWorkers.length === 1 ? '' : 's'}` : ''}${newLog.ptwDocumentName ? ', PTW attached' : ''}).`,
       'success'
     );
   };

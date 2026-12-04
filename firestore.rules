@@ -268,7 +268,7 @@ service cloud.firestore {
 
     function isValidFinancePoRecord(data, poId) {
       return data.keys().hasOnly([
-          'id', 'ownerId', 'poNumber', 'linkName', 'poDate', 'poTotalValue', 'rfsDate',
+          'id', 'ownerId', 'siteName', 'poNumber', 'linkName', 'poDate', 'poTotalValue', 'rfsDate',
           'vendor', 'remarks', 'poDocumentName', 'poDocumentSizeBytes',
           'uploadedAt', 'uploadedBy', 'linkedProjectId', 'linkedProjectCode',
           'linkedProjectName', 'linkedAt', 'createdAt', 'updatedAt'
@@ -280,6 +280,7 @@ service cloud.firestore {
         isValidId(poId) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 100 &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        isOptionalString(data, 'siteName', 250) &&
         data.poNumber is string && data.poNumber.size() >= 1 && data.poNumber.size() <= 80 &&
         isOptionalString(data, 'linkName', 250) &&
         data.poDate is string && data.poDate.size() <= 30 &&

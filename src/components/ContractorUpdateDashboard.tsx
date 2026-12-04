@@ -4,7 +4,8 @@ import {
   MilestoneStage,
   StandardMilestoneStage,
   QueuedOfflineAction,
-  WeatherOption
+  WeatherOption,
+  SiteWorkerEntry
 } from '../types';
 import { MILESTONE_STAGES, getProjectMilestoneStages, evaluateRfsAlertForProject, evaluateProjectAlerts } from '../utils/alertEngine';
 import { CONTRACTOR_CHOICES, getContractorBadgeClass, getContractorTheme, addCustomContractor, isSameContractor } from '../data/contractors';
@@ -14,6 +15,7 @@ import { PROJECT_STATUS_METAS, CONTRACTOR_PROJECT_STATUS_OPTIONS } from '../data
 import { computeWorkMilestoneTotals, STAGE_SHORT_LABELS, STAGE_HEX_COLORS, getStageShortLabel } from '../utils/stageAccumulation';
 import { getEffectiveWayleave, getWayleaveStatusMeta } from '../utils/wayleaveUtils';
 import { getLatestEotApplication, getLatestApprovedEot } from '../utils/eotUtils';
+import { createPdfBlobUrl, formatPoDocSize } from '../utils/poUtils';
 import {
   ResponsiveContainer,
   BarChart,
@@ -54,7 +56,12 @@ import {
   CloudRain,
   CloudLightning,
   Wind,
-  Clock
+  Clock,
+  Upload,
+  ShieldCheck,
+  Users,
+  Trash2,
+  Download
 } from 'lucide-react';
 
 interface ContractorUpdateDashboardProps {
@@ -78,6 +85,11 @@ interface ContractorUpdateDashboardProps {
       technician: string;
       weatherCondition: WeatherOption;
       remarks: string;
+      ptwDocumentName?: string;
+      ptwDocumentSizeBytes?: number;
+      ptwDocumentType?: string;
+      ptwDocumentDataUrl?: string;
+      workersOnSite?: SiteWorkerEntry[];
     }
   ) => void;
   defaultActorName?: string;
@@ -134,12 +146,144 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
   const [newContractorName, setNewContractorName] = useState<string>('');
 
   // Contractor Site Check-In & Check-Out state
+  const createBlankWorkerRow = (): SiteWorkerEntry => ({
+    id: `wrk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: '',
+    cidb: '',
+    wahSerialNumber: '',
+    sespNtsp: ''
+  });
+
+  const ptwFileInputRef = useRef<HTMLInputElement>(null);
   const [checkInSearch, setCheckInSearch] = useState<string>('');
   const [checkInProjectId, setCheckInProjectId] = useState<string>('');
   const [checkInTechnician, setCheckInTechnician] = useState<string>(defaultActorName || '');
   const [checkInWeather, setCheckInWeather] = useState<WeatherOption>('Sunny');
   const [checkInRemarks, setCheckInRemarks] = useState<string>('');
+  const [checkInPtwName, setCheckInPtwName] = useState<string>('');
+  const [checkInPtwSizeBytes, setCheckInPtwSizeBytes] = useState<number | undefined>(undefined);
+  const [checkInPtwType, setCheckInPtwType] = useState<string>('');
+  const [checkInPtwDataUrl, setCheckInPtwDataUrl] = useState<string>('');
+  const [checkInPtwError, setCheckInPtwError] = useState<string | null>(null);
+  const [checkInWorkers, setCheckInWorkers] = useState<SiteWorkerEntry[]>(() => [
+    createBlankWorkerRow()
+  ]);
   const [checkInFeedback, setCheckInFeedback] = useState<string | null>(null);
+  const [previewPtwDoc, setPreviewPtwDoc] = useState<{
+    name: string;
+    sizeBytes?: number;
+    type?: string;
+    dataUrl: string;
+  } | null>(null);
+  const [ptwPreviewBlobUrl, setPtwPreviewBlobUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (ptwPreviewBlobUrl) {
+        URL.revokeObjectURL(ptwPreviewBlobUrl);
+      }
+    };
+  }, [ptwPreviewBlobUrl]);
+
+  const handleOpenPtwPreview = (doc: {
+    name: string;
+    sizeBytes?: number;
+    type?: string;
+    dataUrl: string;
+  }) => {
+    if (ptwPreviewBlobUrl) {
+      URL.revokeObjectURL(ptwPreviewBlobUrl);
+      setPtwPreviewBlobUrl(null);
+    }
+    const isPdf =
+      (doc.type || '').toLowerCase().includes('pdf') ||
+      (doc.name || '').toLowerCase().endsWith('.pdf') ||
+      doc.dataUrl.startsWith('data:application/pdf');
+    if (isPdf) {
+      const blobUrl = createPdfBlobUrl(doc.dataUrl);
+      setPtwPreviewBlobUrl(blobUrl);
+    }
+    setPreviewPtwDoc(doc);
+  };
+
+  const handleClosePtwPreview = () => {
+    if (ptwPreviewBlobUrl) {
+      URL.revokeObjectURL(ptwPreviewBlobUrl);
+    }
+    setPtwPreviewBlobUrl(null);
+    setPreviewPtwDoc(null);
+  };
+
+  const handlePtwFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCheckInPtwError(null);
+    const maxBytes = 4 * 1024 * 1024; // 4 MB
+    if (file.size > maxBytes) {
+      setCheckInPtwError('PTW file must be 4 MB or smaller (PDF or image).');
+      e.target.value = '';
+      return;
+    }
+    const isPdfOrImage =
+      file.type === 'application/pdf' ||
+      file.type.startsWith('image/') ||
+      /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
+    if (!isPdfOrImage) {
+      setCheckInPtwError('Please upload a PDF or image file (JPG, PNG, WEBP) for Permit to Work (PTW).');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) {
+        setCheckInPtwError('Could not read the selected PTW file.');
+        return;
+      }
+      setCheckInPtwName(file.name);
+      setCheckInPtwSizeBytes(file.size);
+      setCheckInPtwType(file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'));
+      setCheckInPtwDataUrl(result);
+    };
+    reader.onerror = () => {
+      setCheckInPtwError('Failed to read the selected PTW file.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemovePtwFile = () => {
+    setCheckInPtwName('');
+    setCheckInPtwSizeBytes(undefined);
+    setCheckInPtwType('');
+    setCheckInPtwDataUrl('');
+    setCheckInPtwError(null);
+    if (ptwFileInputRef.current) {
+      ptwFileInputRef.current.value = '';
+    }
+  };
+
+  const handleAddWorkerRow = () => {
+    setCheckInWorkers((prev) => [...prev, createBlankWorkerRow()]);
+  };
+
+  const handleUpdateWorkerField = (
+    workerId: string,
+    field: keyof Omit<SiteWorkerEntry, 'id'>,
+    value: string
+  ) => {
+    setCheckInWorkers((prev) =>
+      prev.map((row) => (row.id === workerId ? { ...row, [field]: value } : row))
+    );
+  };
+
+  const handleRemoveWorkerRow = (workerId: string) => {
+    setCheckInWorkers((prev) => {
+      if (prev.length <= 1) {
+        return [createBlankWorkerRow()];
+      }
+      return prev.filter((row) => row.id !== workerId);
+    });
+  };
 
   const handleSaveContractor = (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,19 +390,41 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
       activeCheckInProject.leadTechnician ||
       defaultActorName ||
       activeCheckInProject.contractor;
+    const filledWorkers = checkInWorkers
+      .map((w) => ({
+        ...w,
+        name: w.name.trim(),
+        cidb: w.cidb.trim(),
+        wahSerialNumber: w.wahSerialNumber.trim(),
+        sespNtsp: w.sespNtsp.trim()
+      }))
+      .filter((w) => w.name || w.cidb || w.wahSerialNumber || w.sespNtsp);
+
     onLogCheckInOut(activeCheckInProject.id, {
       action,
       date: todayIso,
       technician: resolvedTech,
       weatherCondition: checkInWeather,
-      remarks: checkInRemarks.trim()
+      remarks: checkInRemarks.trim(),
+      ptwDocumentName: checkInPtwName || undefined,
+      ptwDocumentSizeBytes: checkInPtwSizeBytes,
+      ptwDocumentType: checkInPtwType || undefined,
+      ptwDocumentDataUrl: checkInPtwDataUrl || undefined,
+      workersOnSite: filledWorkers.length > 0 ? filledWorkers : undefined
     });
     const actionLabel = action === 'check_in' ? 'Checked In' : 'Checked Out';
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const extras: string[] = [];
+    if (checkInPtwName) extras.push(`PTW: ${checkInPtwName}`);
+    if (filledWorkers.length > 0) {
+      extras.push(`${filledWorkers.length} worker${filledWorkers.length === 1 ? '' : 's'} on site`);
+    }
     setCheckInFeedback(
-      `${actionLabel} at ${activeCheckInProject.code} (${timeStr}, ${checkInWeather}). Recorded in project Check-In & Check-Out logs.`
+      `${actionLabel} at ${activeCheckInProject.code} (${timeStr}, ${checkInWeather}${extras.length > 0 ? ` · ${extras.join(' · ')}` : ''}). Recorded in project Check-In & Check-Out logs.`
     );
     setCheckInRemarks('');
+    handleRemovePtwFile();
+    setCheckInWorkers([createBlankWorkerRow()]);
   };
 
   const projectTypeOptions = useMemo(() => {
@@ -1503,6 +1669,195 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                 </div>
               </div>
 
+              {/* Permit to Work (PTW) Upload Strip */}
+              <div className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200/90 space-y-2">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <div>
+                      <span className="block text-[11px] font-bold uppercase tracking-wider text-emerald-950">
+                        Permit to Work (PTW)
+                      </span>
+                      <span className="block text-[11px] text-emerald-800/80">
+                        Upload approved PTW document (PDF or photo, max 4 MB) before Check-In / Check-Out.
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={ptwFileInputRef}
+                      id="input-checkinout-ptw-file"
+                      type="file"
+                      accept=".pdf,image/*"
+                      onChange={handlePtwFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      id="btn-upload-checkinout-ptw"
+                      type="button"
+                      onClick={() => ptwFileInputRef.current?.click()}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{checkInPtwName ? 'Replace PTW' : 'Upload Permit to Work (PTW)'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {checkInPtwError && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                    {checkInPtwError}
+                  </div>
+                )}
+
+                {checkInPtwName && (
+                  <div className="px-3 py-2 rounded-lg bg-white border border-emerald-200 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-xs font-bold text-slate-900 truncate">
+                        {checkInPtwName}
+                      </span>
+                      {checkInPtwSizeBytes ? (
+                        <span className="text-[11px] font-mono text-slate-500 shrink-0">
+                          ({formatPoDocSize(checkInPtwSizeBytes)})
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {checkInPtwDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleOpenPtwPreview({
+                              name: checkInPtwName,
+                              sizeBytes: checkInPtwSizeBytes,
+                              type: checkInPtwType,
+                              dataUrl: checkInPtwDataUrl
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Preview</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleRemovePtwFile}
+                        className="px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Workers on Site Table (Worker Name, CIDB, WAH Serial Number, SESP / NTSP) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+                <div className="px-3 py-2 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-teal-700 shrink-0" />
+                    <div>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-800">
+                        Workers on Site ({checkInWorkers.filter((w) => w.name.trim() || w.cidb.trim() || w.wahSerialNumber.trim() || w.sespNtsp.trim()).length} filled)
+                      </span>
+                      <span className="text-[11px] text-slate-500 ml-2 hidden sm:inline">
+                        Record all personnel working on site with CIDB, WAH Serial Number &amp; SESP/NTSP.
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    id="btn-add-checkin-worker"
+                    type="button"
+                    onClick={handleAddWorkerRow}
+                    className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Worker</span>
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[680px]">
+                    <thead>
+                      <tr className="bg-white border-b border-slate-200 text-[10.5px] font-bold uppercase tracking-wider text-slate-600">
+                        <th className="px-2.5 py-2 w-10 text-center">#</th>
+                        <th className="px-2.5 py-2">Worker Name</th>
+                        <th className="px-2.5 py-2">CIDB</th>
+                        <th className="px-2.5 py-2">WAH Serial Number</th>
+                        <th className="px-2.5 py-2">SESP / NTSP</th>
+                        <th className="px-2.5 py-2 w-14 text-center">Remove</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/80 bg-white">
+                      {checkInWorkers.map((worker, idx) => (
+                        <tr key={worker.id} className="hover:bg-slate-50/70">
+                          <td className="px-2.5 py-1.5 text-center text-[11px] font-mono font-bold text-slate-400">
+                            {idx + 1}
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              value={worker.name}
+                              onChange={(e) =>
+                                handleUpdateWorkerField(worker.id, 'name', e.target.value)
+                              }
+                              placeholder="Full worker name"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              value={worker.cidb}
+                              onChange={(e) =>
+                                handleUpdateWorkerField(worker.id, 'cidb', e.target.value)
+                              }
+                              placeholder="e.g. CIDB Green Card No."
+                              className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              value={worker.wahSerialNumber}
+                              onChange={(e) =>
+                                handleUpdateWorkerField(worker.id, 'wahSerialNumber', e.target.value)
+                              }
+                              placeholder="e.g. WAH-2025-XXXX"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              value={worker.sespNtsp}
+                              onChange={(e) =>
+                                handleUpdateWorkerField(worker.id, 'sespNtsp', e.target.value)
+                              }
+                              placeholder="e.g. SESP / NTSP No."
+                              className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveWorkerRow(worker.id)}
+                              title={checkInWorkers.length > 1 ? 'Remove worker row' : 'Clear row'}
+                              className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
               {/* Remarks Space + Check-In / Check-Out Buttons */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
                 <div className="lg:col-span-8">
@@ -1572,7 +1927,7 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                     {(activeCheckInProject.checkInOutLogs || []).slice(0, 3).map((log) => (
                       <div
                         key={log.id}
-                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] space-y-1"
+                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <span
@@ -1600,6 +1955,54 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                         </div>
                         {log.remarks && (
                           <p className="text-slate-600 line-clamp-2">{log.remarks}</p>
+                        )}
+                        {log.ptwDocumentName && (
+                          <div className="flex items-center justify-between gap-1.5 px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-[10px]">
+                            <span className="inline-flex items-center gap-1 font-bold text-emerald-800 truncate">
+                              <ShieldCheck className="w-3 h-3 shrink-0" />
+                              <span className="truncate">PTW: {log.ptwDocumentName}</span>
+                            </span>
+                            {log.ptwDocumentDataUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleOpenPtwPreview({
+                                    name: log.ptwDocumentName || 'Permit-to-Work',
+                                    sizeBytes: log.ptwDocumentSizeBytes,
+                                    type: log.ptwDocumentType,
+                                    dataUrl: log.ptwDocumentDataUrl!
+                                  })
+                                }
+                                className="shrink-0 text-emerald-700 hover:text-emerald-950 font-bold underline cursor-pointer"
+                              >
+                                View
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {log.workersOnSite && log.workersOnSite.length > 0 && (
+                          <div className="rounded bg-white border border-slate-200 p-1.5 space-y-1">
+                            <span className="text-[10px] font-bold text-teal-800 flex items-center gap-1">
+                              <Users className="w-3 h-3" />
+                              <span>Workers on Site ({log.workersOnSite.length})</span>
+                            </span>
+                            <div className="space-y-0.5 max-h-24 overflow-y-auto">
+                              {log.workersOnSite.map((w, wIdx) => (
+                                <div
+                                  key={w.id || `${log.id}-w-${wIdx}`}
+                                  className="text-[10px] text-slate-700 leading-snug border-t border-slate-100 pt-0.5 first:border-t-0 first:pt-0"
+                                >
+                                  <span className="font-bold text-slate-900">
+                                    {wIdx + 1}. {w.name || '-'}
+                                  </span>
+                                  <div className="text-[9.5px] font-mono text-slate-500">
+                                    CIDB: {w.cidb || '-'} · WAH: {w.wahSerialNumber || '-'} · SESP/NTSP:{' '}
+                                    {w.sespNtsp || '-'}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
                         )}
                       </div>
                     ))}
@@ -2072,6 +2475,69 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
           </div>
         )}
       </div>
+
+      {/* In-App Permit to Work (PTW) Preview Modal */}
+      {previewPtwDoc && (
+        <div
+          id="modal-contractor-ptw-preview"
+          className="fixed inset-0 z-60 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={handleClosePtwPreview}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="shrink-0 px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
+                  Permit to Work (PTW)
+                </span>
+                <h4 className="text-sm font-bold truncate flex items-center gap-2">
+                  <span className="truncate">{previewPtwDoc.name}</span>
+                  {previewPtwDoc.sizeBytes ? (
+                    <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                      ({formatPoDocSize(previewPtwDoc.sizeBytes)})
+                    </span>
+                  ) : null}
+                </h4>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={ptwPreviewBlobUrl || previewPtwDoc.dataUrl}
+                  download={previewPtwDoc.name}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleClosePtwPreview}
+                  className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  aria-label="Close PTW preview"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-slate-100 p-4 flex items-center justify-center min-h-[420px] overflow-auto">
+              {ptwPreviewBlobUrl ? (
+                <iframe
+                  title={`PTW - ${previewPtwDoc.name}`}
+                  src={ptwPreviewBlobUrl}
+                  className="w-full h-[72vh] rounded-lg border border-slate-300 bg-white"
+                />
+              ) : (
+                <img
+                  src={previewPtwDoc.dataUrl}
+                  alt={previewPtwDoc.name}
+                  className="max-w-full max-h-[72vh] rounded-lg border border-slate-300 bg-white object-contain"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
