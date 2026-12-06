@@ -148,7 +148,9 @@ import {
   Info,
   Presentation,
   Cloud,
-  Loader2
+  Loader2,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 
 const ROLE_STORAGE_KEY = 'cts_dashboard_role_v1';
@@ -209,6 +211,8 @@ export default function App() {
   const [isFirebaseHistoryOpen, setIsFirebaseHistoryOpen] = useState<boolean>(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState<boolean>(false);
   const [isSlidePresentationOpen, setIsSlidePresentationOpen] = useState<boolean>(false);
+  const [isSection03Collapsed, setIsSection03Collapsed] = useState<boolean>(false);
+  const [isSection04Collapsed, setIsSection04Collapsed] = useState<boolean>(false);
 
   // Session-only Attention Glow Acknowledgment State (stops pulse until a NEW alert/overdue/PO arrives)
   const [acknowledgedAlertIds, setAcknowledgedAlertIds] = useState<Set<string>>(() => new Set());
@@ -3758,74 +3762,106 @@ export default function App() {
 
           {/* Section 03: Progress Status Breakdown & Contractor Performance Scorecard */}
           <section className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <h3 className="text-[13px] font-semibold uppercase tracking-[0.08em] text-white/70">
                 03 · Delivery Progress &amp; Contractor Performance Scorecard
               </h3>
+              <button
+                id="btn-toggle-section-03"
+                type="button"
+                onClick={() => setIsSection03Collapsed((prev) => !prev)}
+                aria-expanded={!isSection03Collapsed}
+                className="px-3 py-1 rounded-lg border border-white/20 bg-white/8 hover:bg-white/16 text-white/85 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span>{isSection03Collapsed ? 'Show Section' : 'Hide'}</span>
+                {isSection03Collapsed ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                )}
+              </button>
             </div>
-            <div className="text-slate-900 space-y-4">
-              <DashboardCharts
-                sections="progress-status-only"
-                projects={activeCtsProjects}
-                projectTypes={projectTypes}
-                contractors={contractors}
-                selectedProject={selectedProject}
-                onOpenProjectDetails={(p) => {
-                  setSelectedProject(p);
-                  setDetailModalProject(p);
-                }}
-              />
+            {!isSection03Collapsed && (
+              <div className="text-slate-900 space-y-4">
+                <DashboardCharts
+                  sections="progress-status-only"
+                  projects={activeCtsProjects}
+                  projectTypes={projectTypes}
+                  contractors={contractors}
+                  selectedProject={selectedProject}
+                  onOpenProjectDetails={(p) => {
+                    setSelectedProject(p);
+                    setDetailModalProject(p);
+                  }}
+                />
 
-              <ContractorPerformanceScorecard
-                projects={activeCtsProjects}
-                contractors={contractors}
-                projectTypes={projectTypes}
-                onOpenProjectDetails={(p) => {
-                  setSelectedProject(p);
-                  setDetailModalProject(p);
-                }}
-              />
-            </div>
+                <ContractorPerformanceScorecard
+                  projects={activeCtsProjects}
+                  contractors={contractors}
+                  projectTypes={projectTypes}
+                  onOpenProjectDetails={(p) => {
+                    setSelectedProject(p);
+                    setDetailModalProject(p);
+                  }}
+                />
+              </div>
+            )}
           </section>
 
           {/* Section 04: Monthly RFS Trajectory & Sabah Geographic Network Map */}
           <section className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <h3 className="text-[13px] font-semibold uppercase tracking-[0.08em] text-white/70">
                 04 · Monthly RFS Trajectory &amp; Sabah Geographic Network Map
               </h3>
+              <button
+                id="btn-toggle-section-04"
+                type="button"
+                onClick={() => setIsSection04Collapsed((prev) => !prev)}
+                aria-expanded={!isSection04Collapsed}
+                className="px-3 py-1 rounded-lg border border-white/20 bg-white/8 hover:bg-white/16 text-white/85 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span>{isSection04Collapsed ? 'Show Section' : 'Hide'}</span>
+                {isSection04Collapsed ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                )}
+              </button>
             </div>
-            <div className="text-slate-900 space-y-4">
-              <DashboardCharts
-                sections="charts-only"
-                projects={activeCtsProjects}
-                projectTypes={projectTypes}
-                contractors={contractors}
-                selectedProject={selectedProject}
-                onOpenProjectDetails={(p) => {
-                  setSelectedProject(p);
-                  setDetailModalProject(p);
-                }}
-              />
+            {!isSection04Collapsed && (
+              <div className="text-slate-900 space-y-4">
+                <DashboardCharts
+                  sections="charts-only"
+                  projects={activeCtsProjects}
+                  projectTypes={projectTypes}
+                  contractors={contractors}
+                  selectedProject={selectedProject}
+                  onOpenProjectDetails={(p) => {
+                    setSelectedProject(p);
+                    setDetailModalProject(p);
+                  }}
+                />
 
-              <SabahMap
-                mode="fleet"
-                projects={filteredProjects}
-                selectedProjectId={selectedProject?.id || null}
-                onSelectProject={(p) => setSelectedProject(p)}
-                onOpenProjectDetails={(p) => {
-                  setSelectedProject(p);
-                  setDetailModalProject(p);
-                }}
-                heightClass="h-[420px]"
-                title={
-                  isCtsNetworkDashboard
-                    ? 'CTS Project (Rollout) — Sabah Geographic Corridor Map (Start → End GPS Routes)'
-                    : 'Sabah Geographic Network Map (Start → End GPS Routes)'
-                }
-                subtitle={`Plotting ${filteredProjects.length} site corridor${filteredProjects.length !== 1 ? 's' : ''} across Sabah • Click any Start (S) or End (E) route pin to inspect`}
-              />
-            </div>
+                <SabahMap
+                  mode="fleet"
+                  projects={filteredProjects}
+                  selectedProjectId={selectedProject?.id || null}
+                  onSelectProject={(p) => setSelectedProject(p)}
+                  onOpenProjectDetails={(p) => {
+                    setSelectedProject(p);
+                    setDetailModalProject(p);
+                  }}
+                  heightClass="h-[420px]"
+                  title={
+                    isCtsNetworkDashboard
+                      ? 'CTS Project (Rollout) — Sabah Geographic Corridor Map (Start → End GPS Routes)'
+                      : 'Sabah Geographic Network Map (Start → End GPS Routes)'
+                  }
+                  subtitle={`Plotting ${filteredProjects.length} site corridor${filteredProjects.length !== 1 ? 's' : ''} across Sabah • Click any Start (S) or End (E) route pin to inspect`}
+                />
+              </div>
+            )}
           </section>
 
         </main>

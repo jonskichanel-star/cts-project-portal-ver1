@@ -43,7 +43,9 @@ import {
   Award,
   Building2,
   Tag,
-  PauseCircle
+  PauseCircle,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 
 interface DashboardChartsProps {
@@ -310,6 +312,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
   const [rfsDateGrouping, setRfsDateGrouping] = useState<'date' | 'month'>('date');
   const [activeMonthHover, setActiveMonthHover] = useState<string | null>(null);
   const [selectedStatusDetails, setSelectedStatusDetails] = useState<ProjectStatusChoice | null>(null);
+  const [isChartCollapsed, setIsChartCollapsed] = useState<boolean>(false);
 
   // Filtered projects for "Total Projects by Progress Status" by Project Type
   const progressStatusProjects = useMemo(() => {
@@ -1103,7 +1106,11 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
       {/* Chart Section Header & Navigation Tabs */}
       {showCharts && (
       <>
-      <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <div
+        className={`px-5 py-3.5 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 ${
+          !isChartCollapsed ? 'border-b border-slate-200' : ''
+        }`}
+      >
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -1124,63 +1131,83 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
           </p>
         </div>
 
-        {/* View Tabs */}
-        <div className="flex items-center bg-slate-200/70 p-1 rounded-lg text-xs font-medium">
-          <button
-            id="tab-cts-rfs-line"
-            onClick={() => setActiveTab('cts-rfs')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
-              activeTab === 'cts-rfs'
-                ? 'bg-white text-blue-700 shadow-xs font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>CTS RFS vs Progress Status</span>
-          </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* View Tabs */}
+          {!isChartCollapsed && (
+            <div className="flex items-center bg-slate-200/70 p-1 rounded-lg text-xs font-medium">
+              <button
+                id="tab-cts-rfs-line"
+                onClick={() => setActiveTab('cts-rfs')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
+                  activeTab === 'cts-rfs'
+                    ? 'bg-white text-blue-700 shadow-xs font-bold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>CTS RFS vs Progress Status</span>
+              </button>
+
+              <button
+                id="tab-milestone-averages"
+                onClick={() => setActiveTab('milestones')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
+                  activeTab === 'milestones'
+                    ? 'bg-white text-slate-900 shadow-xs font-bold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Milestone Stages</span>
+              </button>
+              
+              <button
+                id="tab-status-distribution"
+                onClick={() => setActiveTab('distribution')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
+                  activeTab === 'distribution'
+                    ? 'bg-white text-slate-900 shadow-xs font-bold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <PieChartIcon className="w-3.5 h-3.5" />
+                <span>Site Status</span>
+              </button>
+
+              <button
+                id="tab-velocity-trend"
+                onClick={() => setActiveTab('velocity')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
+                  activeTab === 'velocity'
+                    ? 'bg-white text-slate-900 shadow-xs font-bold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Daily Logs Trend</span>
+              </button>
+            </div>
+          )}
 
           <button
-            id="tab-milestone-averages"
-            onClick={() => setActiveTab('milestones')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
-              activeTab === 'milestones'
-                ? 'bg-white text-slate-900 shadow-xs font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            id="btn-toggle-rfs-chart"
+            type="button"
+            onClick={() => setIsChartCollapsed((prev) => !prev)}
+            aria-expanded={!isChartCollapsed}
+            className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer shrink-0"
           >
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>Milestone Stages</span>
-          </button>
-          
-          <button
-            id="tab-status-distribution"
-            onClick={() => setActiveTab('distribution')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
-              activeTab === 'distribution'
-                ? 'bg-white text-slate-900 shadow-xs font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <PieChartIcon className="w-3.5 h-3.5" />
-            <span>Site Status</span>
-          </button>
-
-          <button
-            id="tab-velocity-trend"
-            onClick={() => setActiveTab('velocity')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all ${
-              activeTab === 'velocity'
-                ? 'bg-white text-slate-900 shadow-xs font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>Daily Logs Trend</span>
+            <span>{isChartCollapsed ? 'Show Chart' : 'Hide'}</span>
+            {isChartCollapsed ? (
+              <ChevronDown className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronUp className="w-3.5 h-3.5" />
+            )}
           </button>
         </div>
       </div>
 
       {/* Chart Canvas Area */}
+      {!isChartCollapsed && (
       <div className="p-5">
         
         {/* TAB 1: CTS RFS Month Line Chart with In-Chart Filters */}
@@ -2460,6 +2487,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
         )}
 
       </div>
+      )}
       </>
       )}
 

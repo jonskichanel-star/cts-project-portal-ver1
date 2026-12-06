@@ -16,7 +16,9 @@ import {
   Eye,
   RotateCcw,
   FileCode2,
-  X
+  X,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { KmlPlacemark, KmlRouteSegment, TelecomProject } from '../types';
 import { SABAH_DISTRICT_COORDINATES } from '../data/sabahDistricts';
@@ -173,8 +175,10 @@ export const SabahMap: React.FC<SabahMapProps> = ({
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const mapUid = useId().replace(/:/g, '');
 
-  // Expanded full-screen modal state
+  // Expanded full-screen modal state & fleet card collapse state
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [isMapHidden, setIsMapHidden] = useState<boolean>(false);
+  const canHideMap = mode === 'fleet' && !isExpanded;
 
   // ViewBox zoom/pan state inside SVG coordinate space (0..880, 0..700)
   const [zoom, setZoom] = useState<number>(1);
@@ -522,7 +526,11 @@ export const SabahMap: React.FC<SabahMapProps> = ({
       }`}
     >
       {/* Header Bar */}
-      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+      <div
+        className={`px-4 py-3 bg-slate-50 flex flex-wrap items-center justify-between gap-2 ${
+          !isMapHidden ? 'border-b border-slate-200' : ''
+        }`}
+      >
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Compass className="w-4 h-4 text-blue-600 shrink-0" />
@@ -636,77 +644,100 @@ export const SabahMap: React.FC<SabahMapProps> = ({
             );
           })()}
 
-          <button
-            type="button"
-            onClick={() => setShowAllDistricts((v) => !v)}
-            className={`px-2.5 py-1 rounded-lg border font-semibold transition-colors flex items-center gap-1 ${
-              showAllDistricts
-                ? 'bg-slate-800 text-white border-slate-800'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-            }`}
-            title="Toggle all 27 Sabah district labels"
-          >
-            <Layers className="w-3 h-3" />
-            <span className="hidden sm:inline">27 Districts</span>
-          </button>
+          {!isMapHidden && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowAllDistricts((v) => !v)}
+                className={`px-2.5 py-1 rounded-lg border font-semibold transition-colors flex items-center gap-1 ${
+                  showAllDistricts
+                    ? 'bg-slate-800 text-white border-slate-800'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+                title="Toggle all 27 Sabah district labels"
+              >
+                <Layers className="w-3 h-3" />
+                <span className="hidden sm:inline">27 Districts</span>
+              </button>
 
-          <div className="flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.65).toFixed(2))))}
-              className="p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border-r border-slate-200 cursor-pointer"
-              title="Zoom In (or scroll mouse wheel up)"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <span
-              className="px-2 py-1 text-[11px] font-mono font-bold text-slate-700 bg-slate-50 border-r border-slate-200 tabular-nums select-none min-w-[46px] text-center"
-              title="Current zoom level (scroll mouse wheel for extra zoom up to 800×)"
-            >
-              {formatZoomLabel(zoom)}
-            </span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z / 1.65).toFixed(2))))}
-              className="p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border-r border-slate-200 cursor-pointer"
-              title="Zoom Out (or scroll mouse wheel down)"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleResetView}
-              className="px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-1 cursor-pointer"
-              title="Reset view to full Sabah state"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span className="hidden sm:inline">Sabah</span>
-            </button>
-          </div>
+              <div className="flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.65).toFixed(2))))}
+                  className="p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border-r border-slate-200 cursor-pointer"
+                  title="Zoom In (or scroll mouse wheel up)"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <span
+                  className="px-2 py-1 text-[11px] font-mono font-bold text-slate-700 bg-slate-50 border-r border-slate-200 tabular-nums select-none min-w-[46px] text-center"
+                  title="Current zoom level (scroll mouse wheel for extra zoom up to 800×)"
+                >
+                  {formatZoomLabel(zoom)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z / 1.65).toFixed(2))))}
+                  className="p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border-r border-slate-200 cursor-pointer"
+                  title="Zoom Out (or scroll mouse wheel down)"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetView}
+                  className="px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-1 cursor-pointer"
+                  title="Reset view to full Sabah state"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span className="hidden sm:inline">Sabah</span>
+                </button>
+              </div>
+            </>
+          )}
 
-          <button
-            id="btn-sabah-map-expand"
-            type="button"
-            onClick={() => setIsExpanded((prev) => !prev)}
-            className={`px-2.5 py-1 rounded-lg border font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-              isExpanded
-                ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
-                : 'bg-teal-600 text-white border-teal-600 hover:bg-teal-700 shadow-2xs'
-            }`}
-            title={isExpanded ? 'Collapse map (Esc)' : 'Expand map to full screen for detailed route inspection'}
-          >
-            {isExpanded ? (
-              <>
-                <Minimize2 className="w-3.5 h-3.5" />
-                <span>Collapse Map</span>
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-3.5 h-3.5" />
-                <span>Expand Map</span>
-              </>
-            )}
-          </button>
+          {!isMapHidden && (
+            <button
+              id="btn-sabah-map-expand"
+              type="button"
+              onClick={() => setIsExpanded((prev) => !prev)}
+              className={`px-2.5 py-1 rounded-lg border font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                isExpanded
+                  ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                  : 'bg-teal-600 text-white border-teal-600 hover:bg-teal-700 shadow-2xs'
+              }`}
+              title={isExpanded ? 'Collapse map (Esc)' : 'Expand map to full screen for detailed route inspection'}
+            >
+              {isExpanded ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Collapse Map</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Expand Map</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {canHideMap && (
+            <button
+              id="btn-sabah-map-hide"
+              type="button"
+              onClick={() => setIsMapHidden((prev) => !prev)}
+              aria-expanded={!isMapHidden}
+              className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            >
+              <span>{isMapHidden ? 'Show Map' : 'Hide'}</span>
+              {isMapHidden ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronUp className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
 
           {isExpanded && (
             <button
@@ -723,6 +754,7 @@ export const SabahMap: React.FC<SabahMapProps> = ({
       </div>
 
       {/* Interactive SVG Map Canvas */}
+      {!isMapHidden && (
       <div
         ref={canvasWrapRef}
         className={`relative w-full ${
@@ -1641,6 +1673,7 @@ export const SabahMap: React.FC<SabahMapProps> = ({
           );
         })()}
       </div>
+      )}
     </div>
   );
 
