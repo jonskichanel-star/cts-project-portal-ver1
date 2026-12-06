@@ -29,7 +29,10 @@ import type {
   DailyUpdateLog,
   ContractorCheckInOutLog,
   HandoverDocumentItem,
+  ProjectSafetyDocuments,
+  SiteSafetyDocument,
   EotApplication,
+  GreenbookSubmission,
   VoPoItem
 } from '../types';
 import type { ProjectTypeMeta } from '../data/projectTypes';
@@ -49,6 +52,8 @@ export type HistoryActionType =
   | 'FINANCE_PO_DELETED'
   | 'EOT_SUBMITTED'
   | 'EOT_REVIEWED'
+  | 'GREENBOOK_SUBMITTED'
+  | 'GREENBOOK_UPDATED'
   | 'HANDOVER_UPDATED'
   | 'CATALOG_UPDATED'
   | 'ACCESS_LIST_UPDATED'
@@ -299,8 +304,39 @@ function sanitizeCheckInOutLogForFirestore(log: ContractorCheckInOutLog): Contra
         ? log.ptwDocumentSizeBytes
         : undefined,
     ptwDocumentType: clampOptionalString(log.ptwDocumentType, 100),
+    hirarcDocumentName: clampOptionalString(log.hirarcDocumentName, 200),
     workersOnSite: sanitizedWorkers && sanitizedWorkers.length > 0 ? sanitizedWorkers : undefined
   });
+}
+
+function sanitizeSafetyDocForFirestore(
+  docItem?: SiteSafetyDocument,
+  includeExpiry = true
+): SiteSafetyDocument | undefined {
+  if (!docItem || !docItem.fileName) return undefined;
+  return stripUndefinedDeep({
+    fileName: clampString(docItem.fileName, 200),
+    fileSizeBytes:
+      typeof docItem.fileSizeBytes === 'number' &&
+      Number.isFinite(docItem.fileSizeBytes) &&
+      docItem.fileSizeBytes >= 0
+        ? docItem.fileSizeBytes
+        : undefined,
+    fileType: clampOptionalString(docItem.fileType, 100),
+    uploadedAt: clampString(docItem.uploadedAt, 40, new Date().toISOString()),
+    uploadedBy: clampString(docItem.uploadedBy, 120, 'Contractor'),
+    expiryDate: includeExpiry ? clampOptionalString(docItem.expiryDate, 30) : undefined
+  });
+}
+
+function sanitizeSafetyDocumentsForFirestore(
+  docs?: ProjectSafetyDocuments
+): ProjectSafetyDocuments | undefined {
+  if (!docs || typeof docs !== 'object') return undefined;
+  const ptw = sanitizeSafetyDocForFirestore(docs.ptw, true);
+  const hirarc = sanitizeSafetyDocForFirestore(docs.hirarc, false);
+  if (!ptw && !hirarc) return undefined;
+  return stripUndefinedDeep({ ptw, hirarc });
 }
 
 function sanitizeHandoverDocForFirestore(docItem: HandoverDocumentItem): HandoverDocumentItem {
@@ -353,6 +389,47 @@ function sanitizeEotForFirestore(eot: EotApplication): EotApplication {
   });
 }
 
+function sanitizeGreenbookForFirestore(gb: GreenbookSubmission): GreenbookSubmission {
+  const { documentDataUrl: _omitBlob, ...meta } = gb;
+  const validStatuses = new Set([
+    'Submitted to CTS',
+    'Under CTS Verification',
+    'Approved & Forwarded to Finance',
+    'Returned to Contractor',
+    'Finance Received / Paid'
+  ]);
+  return stripUndefinedDeep({
+    id: clampString(meta.id, 80, `gb-${Date.now()}`),
+    greenbookRefNo: clampString(meta.greenbookRefNo, 80, 'GB-REF'),
+    projectId: clampString(meta.projectId, 100),
+    contractor: clampString(meta.contractor, 120),
+    targetType: meta.targetType === 'VO_PO' ? 'VO_PO' : 'BASE_PO',
+    poNumber: clampString(meta.poNumber, 80),
+    voId: clampOptionalString(meta.voId, 80),
+    submittedTo: clampString(meta.submittedTo, 120, 'CTS Project'),
+    submittedDate: clampString(meta.submittedDate, 30),
+    submittedAt: clampString(meta.submittedAt, 40, new Date().toISOString()),
+    submittedBy: clampString(meta.submittedBy, 120, 'Contractor'),
+    remarks: clampOptionalString(meta.remarks, 800),
+    documentName: clampOptionalString(meta.documentName, 200),
+    documentSizeBytes:
+      typeof meta.documentSizeBytes === 'number' &&
+      Number.isFinite(meta.documentSizeBytes) &&
+      meta.documentSizeBytes >= 0
+        ? meta.documentSizeBytes
+        : undefined,
+    documentType: clampOptionalString(meta.documentType, 100),
+    status: validStatuses.has(meta.status) ? meta.status : 'Submitted to CTS',
+    reviewedBy: clampOptionalString(meta.reviewedBy, 120),
+    reviewedAt: clampOptionalString(meta.reviewedAt, 40),
+    ctsRemarks: clampOptionalString(meta.ctsRemarks, 800),
+    forwardedToFinanceAt: clampOptionalString(meta.forwardedToFinanceAt, 40),
+    financeReceivedBy: clampOptionalString(meta.financeReceivedBy, 120),
+    financeReceivedAt: clampOptionalString(meta.financeReceivedAt, 40),
+    financeRemarks: clampOptionalString(meta.financeRemarks, 800)
+  });
+}
+
 function buildProjectPayload(
   project: TelecomProject,
   updatedBy?: string,
@@ -398,6 +475,9 @@ function buildProjectPayload(
     eotApplications: Array.isArray(project.eotApplications)
       ? project.eotApplications.slice(0, 50).map(sanitizeEotForFirestore)
       : undefined,
+    greenbookSubmissions: Array.isArray(project.greenbookSubmissions)
+      ? project.greenbookSubmissions.slice(0, 50).map(sanitizeGreenbookForFirestore)
+      : undefined,
     poNumber: clampOptionalString(project.poNumber, 80),
     poValue: clampOptionalString(project.poValue, 60),
     poDate: clampOptionalString(project.poDate, 30),
@@ -437,6 +517,7 @@ function buildProjectPayload(
     handoverDocuments: Array.isArray(project.handoverDocuments)
       ? project.handoverDocuments.slice(0, 50).map(sanitizeHandoverDocForFirestore)
       : undefined,
+    safetyDocuments: sanitizeSafetyDocumentsForFirestore(project.safetyDocuments),
     recentUpdates: Array.isArray(project.recentUpdates)
       ? project.recentUpdates.slice(0, 100).map(sanitizeDailyUpdateForFirestore)
       : [],
@@ -592,9 +673,11 @@ const CONTRACTOR_UPDATABLE_PROJECT_FIELDS = [
   'milestones',
   'photos',
   'handoverDocuments',
+  'safetyDocuments',
   'recentUpdates',
   'checkInOutLogs',
   'eotApplications',
+  'greenbookSubmissions',
   'lastSyncAt',
   'updatedBy',
   'updatedByRole'
@@ -881,12 +964,47 @@ export function mergeLocalMediaIntoProjects(
         : logItem;
     });
 
+    const mergeSafetyDoc = (
+      cloudDoc?: SiteSafetyDocument,
+      localDoc?: SiteSafetyDocument
+    ): SiteSafetyDocument | undefined => {
+      if (!cloudDoc) return localDoc;
+      if (cloudDoc.fileDataUrl) return cloudDoc;
+      if (
+        localDoc?.fileDataUrl &&
+        localDoc.fileName === cloudDoc.fileName &&
+        localDoc.uploadedAt === cloudDoc.uploadedAt
+      ) {
+        return { ...cloudDoc, fileDataUrl: localDoc.fileDataUrl };
+      }
+      return cloudDoc;
+    };
+
+    const mergedSafetyDocuments: ProjectSafetyDocuments | undefined =
+      cp.safetyDocuments || local.safetyDocuments
+        ? {
+            ptw: mergeSafetyDoc(cp.safetyDocuments?.ptw, local.safetyDocuments?.ptw),
+            hirarc: mergeSafetyDoc(cp.safetyDocuments?.hirarc, local.safetyDocuments?.hirarc)
+          }
+        : undefined;
+
+    const mergedGreenbooks = (cp.greenbookSubmissions || []).map((gbItem) => {
+      if (gbItem.documentDataUrl) return gbItem;
+      const localMatch = (local.greenbookSubmissions || []).find((lgb) => lgb.id === gbItem.id);
+      return localMatch?.documentDataUrl
+        ? { ...gbItem, documentDataUrl: localMatch.documentDataUrl }
+        : gbItem;
+    });
+
     return {
       ...cp,
       poDocumentDataUrl: cp.poDocumentDataUrl || local.poDocumentDataUrl,
       photos: mergedPhotos,
       handoverDocuments: mergedHandoverDocs.length > 0 ? mergedHandoverDocs : cp.handoverDocuments,
-      checkInOutLogs: mergedCheckInOutLogs.length > 0 ? mergedCheckInOutLogs : cp.checkInOutLogs
+      safetyDocuments: mergedSafetyDocuments,
+      checkInOutLogs: mergedCheckInOutLogs.length > 0 ? mergedCheckInOutLogs : cp.checkInOutLogs,
+      greenbookSubmissions:
+        mergedGreenbooks.length > 0 ? mergedGreenbooks : cp.greenbookSubmissions
     };
   });
 }

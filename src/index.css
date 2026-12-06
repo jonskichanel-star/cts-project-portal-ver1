@@ -166,6 +166,15 @@ body {
   }
 }
 
+@keyframes attention-pulse-emerald {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.72);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(16, 185, 129, 0);
+  }
+}
+
 @keyframes attention-badge-pulse-red {
   0% {
     box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.72);
@@ -215,6 +224,10 @@ body {
   animation: attention-pulse-major 2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
 }
 
+.attention-pulse-emerald {
+  animation: attention-pulse-emerald 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
 /* Pulsing alert count badge */
 .attention-badge-pulse-red {
   animation: attention-badge-pulse-red 1.6s cubic-bezier(0.24, 0, 0.38, 1) infinite;
@@ -254,6 +267,10 @@ body {
   box-shadow: 0 0 0 1px rgba(234, 88, 12, 0.5), 0 0 16px rgba(234, 88, 12, 0.24);
 }
 
+.attention-glow-steady-emerald {
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.58), 0 0 18px rgba(16, 185, 129, 0.28);
+}
+
 /* Respect reduced motion preferences: steady glow, no animation */
 @media (prefers-reduced-motion: reduce) {
   .kpi-glass-card {
@@ -276,6 +293,10 @@ body {
   .attention-badge-pulse-major {
     animation: none !important;
     box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.5), 0 0 14px rgba(234, 88, 12, 0.32);
+  }
+  .attention-pulse-emerald {
+    animation: none !important;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.52), 0 0 16px rgba(16, 185, 129, 0.32);
   }
   .attention-dot-blink,
   .attention-dot-blink-critical,

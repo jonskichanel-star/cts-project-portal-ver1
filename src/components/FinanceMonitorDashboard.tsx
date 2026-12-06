@@ -30,9 +30,17 @@ import {
   ChevronUp,
   Sparkles,
   Loader2,
-  RefreshCw
+  RefreshCw,
+  BookOpenCheck,
+  BellRing
 } from 'lucide-react';
-import { FinanceUploadedPo, PoStatusChoice, TelecomProject, VoPoItem } from '../types';
+import { FinanceUploadedPo, GreenbookStatus, PoStatusChoice, TelecomProject, VoPoItem } from '../types';
+import {
+  GREENBOOK_FLOW_STEPS,
+  collectGreenbookSubmissions,
+  getGreenbookFlowStepIndex,
+  getGreenbookStatusBadgeClass
+} from '../utils/greenbookUtils';
 import { getProjectTypeMeta } from '../data/projectTypes';
 import { getContractorBadgeClass } from '../data/contractors';
 import { PROJECT_STATUS_METAS } from '../data/projectStatus';
@@ -50,7 +58,7 @@ import {
   readPdfFileAsDataUrl,
   createPdfBlobUrl
 } from '../utils/poUtils';
-import { evaluateProjectAlerts, evaluateRfsAlertForProject } from '../utils/alertEngine';
+import { evaluateRfsAlertForProject } from '../utils/alertEngine';
 import { getEffectiveWayleave, getWayleaveStatusMeta } from '../utils/wayleaveUtils';
 
 interface FinanceMonitorDashboardProps {
@@ -72,11 +80,19 @@ interface FinanceMonitorDashboardProps {
   onOpenAlerts?: () => void;
   acknowledgedAlertIds?: Set<string>;
   onAcknowledgeAlerts?: (alertIds: string[]) => void;
+  onReviewGreenbook?: (
+    projectId: string,
+    greenbookId: string,
+    newStatus: GreenbookStatus,
+    remarks?: string
+  ) => void;
+  acknowledgedGreenbookIds?: Set<string>;
+  onAcknowledgeGreenbooks?: (greenbookIds: string[]) => void;
 }
 
 type PoFilterScope = 'all' | 'open' | 'closed' | 'cancelled' | 'with-vo';
 type SortKey = 'rfs-asc' | 'po-date-desc' | 'total-desc' | 'vo-desc' | 'progress-desc' | 'name-asc';
-type FinanceCardKey = 'new-po' | 'linked-po' | 'closed-po-vo';
+type FinanceCardKey = 'new-po' | 'linked-po' | 'closed-po-vo' | 'greenbook-flow';
 
 interface PoPdfPreviewState {
   poNumber: string;
@@ -98,9 +114,9 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
   onAttachFinancePoPdf,
   onDeleteUnlinkedFinancePo,
   onClearAllFinancePos,
-  onOpenAlerts,
-  acknowledgedAlertIds,
-  onAcknowledgeAlerts
+  onReviewGreenbook,
+  acknowledgedGreenbookIds,
+  onAcknowledgeGreenbooks
 }) => {
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -112,24 +128,67 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
   const [divisionFilter, setDivisionFilter] = useState<'ALL' | 'cts-project' | 'cts-network'>('ALL');
   const [capexProgressFilter, setCapexProgressFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<SortKey>('rfs-asc');
+  const [greenbookStageFilter, setGreenbookStageFilter] = useState<string>('ALL');
+  const [financeGbRemarks, setFinanceGbRemarks] = useState<Record<string, string>>({});
   const [openCards, setOpenCards] = useState<Record<FinanceCardKey, boolean>>({
     'new-po': false,
     'linked-po': false,
-    'closed-po-vo': false
+    'closed-po-vo': false,
+    'greenbook-flow': false
   });
+
+  const greenbookStats = useMemo(() => {
+    const items = collectGreenbookSubmissions(projects);
+    const newlySubmitted = items.filter((i) => i.submission.status === 'Submitted to CTS');
+    const inVerification = items.filter((i) => i.submission.status === 'Under CTS Verification');
+    const forwardedToFinance = items.filter(
+      (i) => i.submission.status === 'Approved & Forwarded to Finance'
+    );
+    const paid = items.filter((i) => i.submission.status === 'Finance Received / Paid');
+    const returned = items.filter((i) => i.submission.status === 'Returned to Contractor');
+    const attentionItems = items.filter(
+      (i) =>
+        i.submission.status === 'Submitted to CTS' ||
+        i.submission.status === 'Approved & Forwarded to Finance'
+    );
+    return { items, newlySubmitted, inVerification, forwardedToFinance, paid, returned, attentionItems };
+  }, [projects]);
+
+  const filteredFinanceGreenbooks = useMemo(() => {
+    if (greenbookStageFilter === 'ALL') return greenbookStats.items;
+    return greenbookStats.items.filter((i) => i.submission.status === greenbookStageFilter);
+  }, [greenbookStats.items, greenbookStageFilter]);
+
+  const hasUnacknowledgedFinanceGreenbooks =
+    greenbookStats.attentionItems.length > 0 &&
+    (!acknowledgedGreenbookIds ||
+      greenbookStats.attentionItems.some((i) => !acknowledgedGreenbookIds.has(i.submission.id)));
 
   const openCardCount = Object.values(openCards).filter(Boolean).length;
   const toggleFinanceCard = (key: FinanceCardKey) => {
+    if (key === 'greenbook-flow' && greenbookStats.attentionItems.length > 0) {
+      onAcknowledgeGreenbooks?.(greenbookStats.attentionItems.map((i) => i.submission.id));
+    }
     setOpenCards((prev) => ({ ...prev, [key]: !prev[key] }));
   };
   const closeFinanceCard = (key: FinanceCardKey) => {
     setOpenCards((prev) => ({ ...prev, [key]: false }));
   };
   const collapseAllFinanceCards = () => {
-    setOpenCards({ 'new-po': false, 'linked-po': false, 'closed-po-vo': false });
+    setOpenCards({
+      'new-po': false,
+      'linked-po': false,
+      'closed-po-vo': false,
+      'greenbook-flow': false
+    });
   };
   const expandAllFinanceCards = () => {
-    setOpenCards({ 'new-po': true, 'linked-po': true, 'closed-po-vo': true });
+    setOpenCards({
+      'new-po': true,
+      'linked-po': true,
+      'closed-po-vo': true,
+      'greenbook-flow': true
+    });
   };
 
   // Card 1: New PO Upload Form State
@@ -1122,171 +1181,16 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
         </div>
       </div>
 
-      {/* Finance KPI Cards Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">
-            PO Status Breakdown
-          </span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-black text-blue-800">{fleetStats.openCount} Open</span>
-            <span className="text-[11px] font-semibold text-slate-500">
-              of {divisionScopedProjects.length} POs
-            </span>
-          </div>
-          <div className="flex items-center gap-2 mt-1.5 text-[10.5px] font-semibold flex-wrap">
-            <span className="text-emerald-700">{fleetStats.closedCount} Closed</span>
-            <span className="text-slate-300">•</span>
-            <span className="text-rose-700">{fleetStats.cancelledCount} Cancelled</span>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-            Active Base PO Value
-          </span>
-          <span className="text-xl font-black text-slate-900 block mt-1">
-            {fleetStats.allSummary.formattedBase}
-          </span>
-          <span className="text-[11px] text-slate-500 block mt-1">
-            Excludes cancelled POs
-          </span>
-        </div>
-
-        <div className="bg-white rounded-xl border border-indigo-200 bg-indigo-50/30 p-4 shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">
-            Active VO Value (+VO PO)
-          </span>
-          <span className="text-xl font-black text-indigo-800 block mt-1">
-            {fleetStats.allSummary.formattedVoTotal}
-          </span>
-          <span className="text-[11px] font-semibold text-indigo-600 block mt-1">
-            {fleetStats.allSummary.totalVoCount} Active VO{fleetStats.allSummary.totalVoCount !== 1 ? 's' : ''} ({fleetStats.withVoCount} sites)
-          </span>
-        </div>
-
-        <div className="bg-white rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
-            Total PO Issuance (PO + VO)
-          </span>
-          <span className="text-xl font-black text-emerald-800 block mt-1">
-            {fleetStats.allSummary.formattedTotalIssuance}
-          </span>
-          <span className="text-[11px] font-semibold text-emerald-700 block mt-1">
-            Open PO value: {fleetStats.openSummary.formattedTotalIssuance}
-          </span>
-        </div>
-
-        {(() => {
-          const totalRfsAlerts = fleetStats.criticalRfsCount + fleetStats.majorRfsCount;
-          const financeAlerts = evaluateProjectAlerts(divisionScopedProjects);
-          const hasUnacknowledged =
-            totalRfsAlerts > 0 &&
-            (!acknowledgedAlertIds ||
-              financeAlerts.some((a) => !acknowledgedAlertIds.has(a.id)));
-          const isCritical = fleetStats.criticalRfsCount > 0;
-          const isMajorOnly = !isCritical && fleetStats.majorRfsCount > 0;
-
-          return (
-            <button
-              type="button"
-              onClick={() => {
-                if (financeAlerts.length > 0) {
-                  onAcknowledgeAlerts?.(financeAlerts.map((a) => a.id));
-                }
-                onOpenAlerts?.();
-              }}
-              className={`relative overflow-hidden text-left bg-white rounded-xl border p-4 shadow-xs transition-all cursor-pointer ${
-                isCritical
-                  ? `border-red-500 hover:border-red-600 ${
-                      hasUnacknowledged
-                        ? 'attention-pulse-critical'
-                        : 'attention-glow-steady-critical'
-                    }`
-                  : isMajorOnly
-                  ? `border-orange-500 hover:border-orange-600 ${
-                      hasUnacknowledged
-                        ? 'attention-pulse-major'
-                        : 'attention-glow-steady-major'
-                    }`
-                  : 'border-slate-200 hover:border-slate-300'
-              }`}
-            >
-              {totalRfsAlerts > 0 && (
-                <span
-                  className={`absolute inset-x-0 top-0 h-[3px] ${
-                    isCritical ? 'bg-red-500' : 'bg-orange-500'
-                  }`}
-                />
-              )}
-              <span
-                className={`inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider ${
-                  isCritical
-                    ? 'text-red-700'
-                    : isMajorOnly
-                    ? 'text-orange-700'
-                    : 'text-slate-500'
-                }`}
-              >
-                <span>Live Progress &amp; RFS Alerts</span>
-                {totalRfsAlerts > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      isCritical
-                        ? `bg-red-500 ${hasUnacknowledged ? 'attention-dot-blink-critical' : ''}`
-                        : `bg-orange-500 ${hasUnacknowledged ? 'attention-dot-blink-major' : ''}`
-                    }`}
-                  />
-                )}
-              </span>
-              <div className="flex items-baseline justify-between mt-1">
-                <span
-                  className={`text-2xl font-black tabular-nums ${
-                    isCritical
-                      ? 'text-red-600'
-                      : isMajorOnly
-                      ? 'text-orange-600'
-                      : 'text-slate-900'
-                  }`}
-                >
-                  {fleetStats.avgProgress}%
-                </span>
-                <span className="text-[11px] font-semibold text-slate-500">Avg Progress</span>
-              </div>
-              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                {fleetStats.criticalRfsCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-red-100 text-red-700 border border-red-200">
-                    {fleetStats.criticalRfsCount} CRITICAL
-                  </span>
-                )}
-                {fleetStats.majorRfsCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-orange-100 text-orange-800 border border-orange-200">
-                    {fleetStats.majorRfsCount} MAJOR
-                  </span>
-                )}
-                {totalRfsAlerts === 0 && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 font-semibold">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>All Clear</span>
-                  </span>
-                )}
-              </div>
-            </button>
-          );
-        })()}
-      </div>
-
-      {/* 3 Finance PO Lifecycle Cards: 1. New PO Upload, 2. Linked PO to Project, 3. PO & VO Closed Only */}
+      {/* 4 Finance PO & Greenbook Lifecycle Cards */}
       <section aria-label="Finance PO Workflow Cards" className="space-y-4">
-        {/* 3-Card Summary Switcher Strip */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* 4-Card Summary Switcher Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <button
             id="btn-finance-card-tab-new-po"
             type="button"
             onClick={() => toggleFinanceCard('new-po')}
             aria-expanded={openCards['new-po']}
-            className={`text-left rounded-xl border p-4 transition-colors ${
+            className={`text-left rounded-xl border p-4 transition-colors cursor-pointer ${
               openCards['new-po']
                 ? 'bg-emerald-50 border-emerald-500'
                 : 'bg-white border-slate-200 hover:border-emerald-300'
@@ -1324,7 +1228,7 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
             type="button"
             onClick={() => toggleFinanceCard('linked-po')}
             aria-expanded={openCards['linked-po']}
-            className={`text-left rounded-xl border p-4 transition-colors ${
+            className={`text-left rounded-xl border p-4 transition-colors cursor-pointer ${
               openCards['linked-po']
                 ? 'bg-blue-50 border-blue-500'
                 : 'bg-white border-slate-200 hover:border-blue-300'
@@ -1362,7 +1266,7 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
             type="button"
             onClick={() => toggleFinanceCard('closed-po-vo')}
             aria-expanded={openCards['closed-po-vo']}
-            className={`text-left rounded-xl border p-4 transition-colors ${
+            className={`text-left rounded-xl border p-4 transition-colors cursor-pointer ${
               openCards['closed-po-vo']
                 ? 'bg-slate-100 border-slate-700'
                 : 'bg-white border-slate-200 hover:border-slate-400'
@@ -1394,6 +1298,81 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
               </span>
             </div>
           </button>
+
+          {/* 04. Greenbook / Final Claim Flow Card with Trigger Highlight */}
+          <button
+            id="btn-finance-card-tab-greenbook-flow"
+            type="button"
+            onClick={() => toggleFinanceCard('greenbook-flow')}
+            aria-expanded={openCards['greenbook-flow']}
+            className={`relative overflow-hidden text-left rounded-xl border p-4 transition-all cursor-pointer ${
+              greenbookStats.attentionItems.length > 0
+                ? openCards['greenbook-flow']
+                  ? 'bg-teal-50 border-emerald-500 ring-2 ring-emerald-200'
+                  : `bg-emerald-50/45 border-emerald-500 hover:border-emerald-600 ${
+                      hasUnacknowledgedFinanceGreenbooks
+                        ? 'attention-pulse-emerald'
+                        : 'attention-glow-steady-emerald'
+                    }`
+                : openCards['greenbook-flow']
+                ? 'bg-teal-50 border-teal-500'
+                : 'bg-white border-slate-200 hover:border-teal-300'
+            }`}
+          >
+            {greenbookStats.attentionItems.length > 0 && (
+              <span className="absolute inset-x-0 top-0 h-[3px] bg-emerald-500" />
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-900">
+                <span>04. Greenbook / Final Claim</span>
+                {greenbookStats.attentionItems.length > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className={`w-2 h-2 rounded-full bg-emerald-500 shrink-0 ${
+                      hasUnacknowledgedFinanceGreenbooks ? 'attention-dot-blink' : ''
+                    }`}
+                  />
+                )}
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                {greenbookStats.attentionItems.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black uppercase">
+                    NEW
+                  </span>
+                )}
+                {greenbookStats.attentionItems.length > 0 ? (
+                  <BellRing className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <BookOpenCheck className="w-4 h-4 text-teal-600" />
+                )}
+              </div>
+            </div>
+            <div className="mt-2 flex items-baseline justify-between gap-2">
+              <span className="text-2xl font-black text-slate-900 tabular-nums">
+                {greenbookStats.items.length}
+              </span>
+              <span className="text-xs font-bold text-emerald-700 truncate">
+                {greenbookStats.forwardedToFinance.length > 0
+                  ? `${greenbookStats.forwardedToFinance.length} Sent to Finance`
+                  : greenbookStats.newlySubmitted.length > 0
+                  ? `${greenbookStats.newlySubmitted.length} New at CTS`
+                  : `${greenbookStats.paid.length} Received`}
+              </span>
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-500 truncate">
+                Contractor → CTS → Finance flow
+              </span>
+              <span className="inline-flex items-center gap-0.5 font-bold text-teal-700 shrink-0">
+                <span>{openCards['greenbook-flow'] ? 'Collapse' : 'View Flow'}</span>
+                {openCards['greenbook-flow'] ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </span>
+            </div>
+          </button>
         </div>
 
         {/* Expand / Collapse All Detail Strip */}
@@ -1401,10 +1380,10 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
           <span className="text-slate-500">
             {openCardCount === 0
               ? 'Click any card above to open its detail.'
-              : `Showing ${openCardCount} of 3 card detail${openCardCount !== 1 ? 's' : ''}.`}
+              : `Showing ${openCardCount} of 4 card detail${openCardCount !== 1 ? 's' : ''}.`}
           </span>
           <div className="flex items-center gap-2">
-            {openCardCount < 3 && (
+            {openCardCount < 4 && (
               <button
                 id="btn-finance-expand-all-cards"
                 type="button"
@@ -2375,221 +2354,271 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
             </div>
           </div>
         )}
+
+        {/* CARD 4: Greenbook / Final Claim End-to-End Flow Monitor */}
+        {openCards['greenbook-flow'] && (
+          <div
+            id="finance-card-greenbook-flow"
+            className="bg-white rounded-2xl border border-teal-200 overflow-hidden shadow-xs"
+          >
+            <div className="px-5 py-3.5 bg-teal-50/70 border-b border-teal-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <BookOpenCheck className="w-4 h-4 text-teal-700" />
+                  <span>04. Greenbook / Final Claim Flow Monitor</span>
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Live end-to-end status of Greenbook &amp; Final Claim submissions from Contractor Portals through CTS Project Admin / Rollout to Finance receipt.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { key: 'ALL', label: `All (${greenbookStats.items.length})` },
+                  { key: 'Submitted to CTS', label: `New at CTS (${greenbookStats.newlySubmitted.length})` },
+                  { key: 'Under CTS Verification', label: `Verifying (${greenbookStats.inVerification.length})` },
+                  { key: 'Approved & Forwarded to Finance', label: `Sent to Finance (${greenbookStats.forwardedToFinance.length})` },
+                  { key: 'Finance Received / Paid', label: `Received / Paid (${greenbookStats.paid.length})` },
+                  { key: 'Returned to Contractor', label: `Returned (${greenbookStats.returned.length})` }
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setGreenbookStageFilter(tab.key)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      greenbookStageFilter === tab.key
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredFinanceGreenbooks.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                No Greenbook / Final Claim submissions recorded for this stage yet.
+              </div>
+            ) : (
+              <div className="p-4 space-y-3 max-h-[460px] overflow-y-auto">
+                {filteredFinanceGreenbooks.map(({ project, submission }) => {
+                  const activeStepIdx = getGreenbookFlowStepIndex(submission.status);
+                  const isReturned = submission.status === 'Returned to Contractor';
+                  const isAwaitingFinance = submission.status === 'Approved & Forwarded to Finance';
+                  const poSummary = computeProjectPoSummary(project);
+                  const matchedVo =
+                    submission.targetType === 'VO_PO'
+                      ? (project.voPos || []).find(
+                          (vo) =>
+                            (submission.voId && vo.id === submission.voId) ||
+                            vo.voPoNumber === submission.poNumber
+                        )
+                      : undefined;
+                  const targetValueText =
+                    submission.targetType === 'VO_PO'
+                      ? matchedVo?.voPoValue || 'RM 0'
+                      : poSummary.formattedBase;
+                  const draftFinanceNote =
+                    financeGbRemarks[submission.id] ?? submission.financeRemarks ?? '';
+
+                  return (
+                    <div
+                      key={submission.id}
+                      className={`p-3.5 rounded-xl border space-y-2.5 ${
+                        isAwaitingFinance
+                          ? 'bg-emerald-50/45 border-emerald-300'
+                          : isReturned
+                          ? 'bg-rose-50/35 border-rose-200'
+                          : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between flex-wrap gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="px-2 py-0.5 rounded bg-slate-900 text-white font-mono text-[10px] font-bold">
+                              {submission.greenbookRefNo}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-bold">
+                              To: {submission.submittedTo || 'CTS Project'}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                submission.targetType === 'VO_PO'
+                                  ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                  : 'bg-slate-100 text-slate-800 border-slate-200'
+                              }`}
+                            >
+                              {submission.targetType === 'VO_PO' ? '+VO PO' : 'Base PO'}: {submission.poNumber} ({targetValueText})
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getGreenbookStatusBadgeClass(
+                                submission.status
+                              )}`}
+                            >
+                              {submission.status}
+                            </span>
+                          </div>
+                          <div className="text-xs font-extrabold text-slate-900">
+                            [{project.code}] {project.name} ·{' '}
+                            <span className="text-slate-600 font-semibold">{submission.contractor}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-600 flex items-center gap-3 flex-wrap">
+                            <span>
+                              Submitted: <strong>{submission.submittedDate}</strong> ({submission.submittedBy})
+                            </span>
+                            {submission.reviewedBy && (
+                              <span>
+                                CTS Reviewer: <strong>{submission.reviewedBy}</strong>
+                              </span>
+                            )}
+                            {submission.documentName && (
+                              <span className="inline-flex items-center gap-1 text-teal-700 font-semibold">
+                                <FileText className="w-3 h-3" />
+                                <span>
+                                  {submission.documentName}
+                                  {submission.documentSizeBytes
+                                    ? ` (${formatPoDocSize(submission.documentSizeBytes)})`
+                                    : ''}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {submission.documentDataUrl && (
+                            <a
+                              href={submission.documentDataUrl}
+                              download={submission.documentName || `${submission.greenbookRefNo}.pdf`}
+                              className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>Doc</span>
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onOpenDetails(project)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Project Detail</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 4-Step Visual Flow */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {GREENBOOK_FLOW_STEPS.map((step, idx) => {
+                          const isCompleted = !isReturned && activeStepIdx >= idx;
+                          const isCurrent = !isReturned && activeStepIdx === idx;
+                          return (
+                            <div
+                              key={step.key}
+                              className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 ${
+                                isReturned && idx === 0
+                                  ? 'bg-rose-100 border-rose-300 text-rose-900'
+                                  : isCurrent
+                                  ? 'bg-teal-600 border-teal-600 text-white'
+                                  : isCompleted
+                                  ? 'bg-teal-50 border-teal-200 text-teal-800'
+                                  : 'bg-slate-50 border-slate-200 text-slate-400'
+                              }`}
+                            >
+                              <span>{idx + 1}.</span>
+                              <span className="truncate">{step.label}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {(submission.remarks || submission.ctsRemarks || submission.financeRemarks) && (
+                        <div className="text-[11px] space-y-1 bg-slate-50/80 p-2.5 rounded-lg border border-slate-100">
+                          {submission.remarks && (
+                            <p className="text-slate-600">
+                              <strong className="text-slate-800">Contractor Note:</strong> {submission.remarks}
+                            </p>
+                          )}
+                          {submission.ctsRemarks && (
+                            <p className="text-blue-800">
+                              <strong>CTS Review ({submission.reviewedBy || 'CTS'}):</strong>{' '}
+                              {submission.ctsRemarks}
+                            </p>
+                          )}
+                          {submission.financeRemarks && (
+                            <p className="text-teal-800">
+                              <strong>Finance Note ({submission.financeReceivedBy || 'Finance'}):</strong>{' '}
+                              {submission.financeRemarks}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Finance Confirmation Bar when CTS has Forwarded to Finance */}
+                      {onReviewGreenbook && isAwaitingFinance && (
+                        <div className="pt-2 border-t border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                          <input
+                            type="text"
+                            value={draftFinanceNote}
+                            onChange={(e) =>
+                              setFinanceGbRemarks((prev) => ({
+                                ...prev,
+                                [submission.id]: e.target.value
+                              }))
+                            }
+                            placeholder="Optional GRN / Invoice / Payment reference..."
+                            className="flex-1 min-w-[200px] bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onReviewGreenbook(
+                                project.id,
+                                submission.id,
+                                'Finance Received / Paid',
+                                draftFinanceNote
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Confirm Finance Received / Paid</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="px-5 py-2.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => closeFinanceCard('greenbook-flow')}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+                <span>Collapse Detail</span>
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
 
-      {/* Search, PO Status Pills & Filters */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
-        {/* Top Row: Scope Pills & Search Bar with Search Button */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* Scope Tabs */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <button
-              id="btn-finance-scope-all"
-              type="button"
-              onClick={() => setPoScope('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                poScope === 'all'
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              All POs ({projects.length})
-            </button>
-            <button
-              id="btn-finance-scope-open"
-              type="button"
-              onClick={() => setPoScope('open')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                poScope === 'open'
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                  : 'bg-blue-50/70 text-blue-800 border-blue-200 hover:bg-blue-100'
-              }`}
-            >
-              Open PO ({fleetStats.openCount})
-            </button>
-            <button
-              id="btn-finance-scope-closed"
-              type="button"
-              onClick={() => setPoScope('closed')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                poScope === 'closed'
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                  : 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-              }`}
-            >
-              PO Closed ({fleetStats.closedCount})
-            </button>
-            <button
-              id="btn-finance-scope-cancelled"
-              type="button"
-              onClick={() => setPoScope('cancelled')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                poScope === 'cancelled'
-                  ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                  : 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
-              }`}
-            >
-              PO Cancelled ({fleetStats.cancelledCount})
-            </button>
-            <button
-              id="btn-finance-scope-vo"
-              type="button"
-              onClick={() => setPoScope('with-vo')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                poScope === 'with-vo'
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                  : 'bg-indigo-50/70 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
-              }`}
-            >
-              With VO PO ({fleetStats.withVoCount})
-            </button>
-          </div>
-
-          {/* Search Input + Search Button */}
-          <div className="flex items-center gap-2 w-full lg:w-auto lg:min-w-[360px]">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="input-finance-search"
-                type="text"
-                value={searchInput}
-                onChange={(e) => {
-                  setSearchInput(e.target.value);
-                  setAppliedSearch(e.target.value);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleTriggerSearch();
-                  }
-                }}
-                placeholder="Search PO No, Project Name, Code, VO No..."
-                className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:bg-white focus:outline-hidden"
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  onClick={handleClearSearch}
-                  aria-label="Clear finance search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            <button
-              id="btn-finance-search"
-              type="button"
-              onClick={handleTriggerSearch}
-              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs shrink-0"
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span>Search</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Bottom Row: Secondary Filters & Sort */}
-        <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1.5">
-              <label htmlFor="finance-filter-type" className="font-semibold text-slate-600 flex items-center gap-1">
-                <Tag className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Project Type:</span>
-              </label>
-              <select
-                id="finance-filter-type"
-                value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-              >
-                <option value="ALL">All Types</option>
-                {projectTypes.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <label htmlFor="finance-filter-contractor" className="font-semibold text-slate-600 flex items-center gap-1">
-                <Building2 className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Contractor:</span>
-              </label>
-              <select
-                id="finance-filter-contractor"
-                value={contractorFilter}
-                onChange={(e) => setContractorFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-              >
-                <option value="ALL">All Contractors</option>
-                {contractors.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <label htmlFor="finance-filter-capex-progress" className="font-semibold text-slate-600 flex items-center gap-1">
-                <Receipt className="w-3.5 h-3.5 text-amber-600" />
-                <span>CAPEX PO/VO Progress:</span>
-              </label>
-              <select
-                id="finance-filter-capex-progress"
-                value={capexProgressFilter}
-                onChange={(e) => setCapexProgressFilter(e.target.value)}
-                className="max-w-[260px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-              >
-                <option value="ALL">All PO/VO Progress Stages</option>
-                <option value="CAPEX_FINANCE">Submitted to Finance (#3, #8, #9)</option>
-                <option value="CAPEX_GRN">Received Claim · Pending GRN/Invoice (#10)</option>
-                <option value="CAPEX_REJECTED">Rejected &amp; Returned (#5)</option>
-                <option value="CAPEX_UNSET">Pending Contractor Update</option>
-                {PO_PROGRESS_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <label htmlFor="finance-sort-by" className="font-semibold text-slate-600 flex items-center gap-1">
-              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-              <span>Sort:</span>
-            </label>
-            <select
-              id="finance-sort-by"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-            >
-              <option value="rfs-asc">RFS Date (Earliest First)</option>
-              <option value="po-date-desc">Date PO (Newest First)</option>
-              <option value="total-desc">Total PO Value (High → Low)</option>
-              <option value="vo-desc">VO Value (High → Low)</option>
-              <option value="progress-desc">Live Progress (High → Low)</option>
-              <option value="name-asc">Project Name (A → Z)</option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      {/* Finance Live Monitor Table */}
+      {/* Unified Search, Filters & Scrollable Finance Project List */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        {/* Section Header */}
         <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Receipt className="w-4 h-4 text-emerald-700" />
             <h3 className="text-xs sm:text-sm font-bold text-slate-900">
               Finance Department PO &amp; VO Live Ledger
             </h3>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-              {filteredRows.length} row{filteredRows.length !== 1 ? 's' : ''}
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 tabular-nums">
+              {filteredRows.length} project{filteredRows.length !== 1 ? 's' : ''}
             </span>
           </div>
           <div className="text-xs text-slate-600 font-medium">
@@ -2598,6 +2627,225 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
           </div>
         </div>
 
+        {/* Integrated Search Engine, PO Status Tabs & Filters */}
+        <div className="p-3.5 sm:p-4 bg-white border-b border-slate-200 space-y-3">
+          {/* Top Row: Scope Pills & Search Bar with Search Button */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* Scope Tabs */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                id="btn-finance-scope-all"
+                type="button"
+                onClick={() => setPoScope('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                  poScope === 'all'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                All POs ({projects.length})
+              </button>
+              <button
+                id="btn-finance-scope-open"
+                type="button"
+                onClick={() => setPoScope('open')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                  poScope === 'open'
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                    : 'bg-blue-50/70 text-blue-800 border-blue-200 hover:bg-blue-100'
+                }`}
+              >
+                Open PO ({fleetStats.openCount})
+              </button>
+              <button
+                id="btn-finance-scope-closed"
+                type="button"
+                onClick={() => setPoScope('closed')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                  poScope === 'closed'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                }`}
+              >
+                PO Closed ({fleetStats.closedCount})
+              </button>
+              <button
+                id="btn-finance-scope-cancelled"
+                type="button"
+                onClick={() => setPoScope('cancelled')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                  poScope === 'cancelled'
+                    ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                    : 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
+                }`}
+              >
+                PO Cancelled ({fleetStats.cancelledCount})
+              </button>
+              <button
+                id="btn-finance-scope-vo"
+                type="button"
+                onClick={() => setPoScope('with-vo')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                  poScope === 'with-vo'
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                    : 'bg-indigo-50/70 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                }`}
+              >
+                With VO PO ({fleetStats.withVoCount})
+              </button>
+            </div>
+
+            {/* Search Input + Search Button */}
+            <div className="flex items-center gap-2 w-full lg:w-auto lg:min-w-[360px]">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="input-finance-search"
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => {
+                    setSearchInput(e.target.value);
+                    setAppliedSearch(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleTriggerSearch();
+                    }
+                  }}
+                  placeholder="Search PO No, Project Name, Code, VO No..."
+                  className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:bg-white focus:outline-hidden"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={handleClearSearch}
+                    aria-label="Clear finance search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                id="btn-finance-search"
+                type="button"
+                onClick={handleTriggerSearch}
+                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Search</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom Row: Secondary Filters & Sort */}
+          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="finance-filter-type" className="font-semibold text-slate-600 flex items-center gap-1">
+                  <Tag className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Type:</span>
+                </label>
+                <select
+                  id="finance-filter-type"
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                >
+                  <option value="ALL">All Types</option>
+                  {projectTypes.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="finance-filter-contractor" className="font-semibold text-slate-600 flex items-center gap-1">
+                  <Building2 className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Contractor:</span>
+                </label>
+                <select
+                  id="finance-filter-contractor"
+                  value={contractorFilter}
+                  onChange={(e) => setContractorFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                >
+                  <option value="ALL">All Contractors</option>
+                  {contractors.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="finance-filter-capex-progress" className="font-semibold text-slate-600 flex items-center gap-1">
+                  <Receipt className="w-3.5 h-3.5 text-amber-600" />
+                  <span>PO/VO Progress:</span>
+                </label>
+                <select
+                  id="finance-filter-capex-progress"
+                  value={capexProgressFilter}
+                  onChange={(e) => setCapexProgressFilter(e.target.value)}
+                  className="max-w-[240px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                >
+                  <option value="ALL">All PO/VO Progress Stages</option>
+                  <option value="CAPEX_FINANCE">Submitted to Finance (#3, #8, #9)</option>
+                  <option value="CAPEX_GRN">Received Claim · Pending GRN/Invoice (#10)</option>
+                  <option value="CAPEX_REJECTED">Rejected &amp; Returned (#5)</option>
+                  <option value="CAPEX_UNSET">Pending Contractor Update</option>
+                  {PO_PROGRESS_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="finance-sort-by" className="font-semibold text-slate-600 flex items-center gap-1">
+                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+                <span>Sort:</span>
+              </label>
+              <select
+                id="finance-sort-by"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortKey)}
+                className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+              >
+                <option value="rfs-asc">RFS Date (Earliest First)</option>
+                <option value="po-date-desc">Date PO (Newest First)</option>
+                <option value="total-desc">Total PO Value (High → Low)</option>
+                <option value="vo-desc">VO Value (High → Low)</option>
+                <option value="progress-desc">Live Progress (High → Low)</option>
+                <option value="name-asc">Project Name (A → Z)</option>
+              </select>
+              {(appliedSearch || poScope !== 'all' || typeFilter !== 'ALL' || contractorFilter !== 'ALL' || capexProgressFilter !== 'ALL' || divisionFilter !== 'ALL') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleClearSearch();
+                    setPoScope('all');
+                    setDivisionFilter('ALL');
+                    setTypeFilter('ALL');
+                    setContractorFilter('ALL');
+                    setCapexProgressFilter('ALL');
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold transition-colors cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Scrollable Project List Table */}
         {filteredRows.length === 0 ? (
           <div className="p-12 text-center">
             <Landmark className="w-10 h-10 text-slate-300 mx-auto mb-3" />
@@ -2615,15 +2863,15 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
                 setContractorFilter('ALL');
                 setCapexProgressFilter('ALL');
               }}
-              className="mt-4 px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors"
+              className="mt-4 px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors cursor-pointer"
             >
               Reset Finance Filters
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto overflow-y-auto max-h-[600px]">
             <table className="w-full text-left border-collapse min-w-[1280px]">
-              <thead>
+              <thead className="sticky top-0 z-10 shadow-xs">
                 <tr className="bg-slate-900 text-white text-[10.5px] font-bold uppercase tracking-wider">
                   <th className="py-2.5 px-2.5">Open PO / Status</th>
                   <th className="py-2.5 px-2.5">Date PO / SOF / VO</th>

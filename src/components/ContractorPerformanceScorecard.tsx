@@ -6,6 +6,8 @@ import {
   Calendar,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   FolderKanban,
@@ -218,6 +220,7 @@ export const ContractorPerformanceScorecard: React.FC<ContractorPerformanceScore
   onOpenProjectDetails,
   onOpenAddProject
 }) => {
+  const [isExpanded, setIsExpanded] = useState<boolean>(true);
   const [viewMode, setViewMode] = useState<ScorecardViewMode>('per-month');
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
   const [selectedContractor, setSelectedContractor] = useState<string>('ALL');
@@ -750,7 +753,11 @@ export const ContractorPerformanceScorecard: React.FC<ContractorPerformanceScore
       className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
     >
       {/* Header Bar */}
-      <div className="px-5 py-4 bg-white border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div
+        className={`px-5 py-4 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+          isExpanded ? 'border-b border-slate-200' : ''
+        }`}
+      >
         <div className="flex items-start gap-3">
           <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
             <Award className="w-5 h-5" />
@@ -770,52 +777,76 @@ export const ContractorPerformanceScorecard: React.FC<ContractorPerformanceScore
           </div>
         </div>
 
-        {/* View Mode Switcher + Export */}
+        {/* View Mode Switcher + Export + Collapse/Hide */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
-            <button
-              id="btn-scorecard-mode-per-month"
-              type="button"
-              onClick={() => setViewMode('per-month')}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-                viewMode === 'per-month'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5 text-blue-600" />
-              <span>Per Month (Summary)</span>
-            </button>
-            <button
-              id="btn-scorecard-mode-per-project"
-              type="button"
-              onClick={() => setViewMode('per-month-project')}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-                viewMode === 'per-month-project'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <FolderKanban className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Per Month · Per Project</span>
-            </button>
-          </div>
+          {isExpanded && (
+            <>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
+                <button
+                  id="btn-scorecard-mode-per-month"
+                  type="button"
+                  onClick={() => setViewMode('per-month')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                    viewMode === 'per-month'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Per Month (Summary)</span>
+                </button>
+                <button
+                  id="btn-scorecard-mode-per-project"
+                  type="button"
+                  onClick={() => setViewMode('per-month-project')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                    viewMode === 'per-month-project'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <FolderKanban className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Per Month · Per Project</span>
+                </button>
+              </div>
+
+              <button
+                id="btn-scorecard-export-csv"
+                type="button"
+                onClick={handleExportCsv}
+                disabled={filteredMonthProjectRows.length === 0}
+                className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+            </>
+          )}
 
           <button
-            id="btn-scorecard-export-csv"
+            id="btn-scorecard-toggle-collapse"
             type="button"
-            onClick={handleExportCsv}
-            disabled={filteredMonthProjectRows.length === 0}
-            className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap"
+            onClick={() => setIsExpanded((prev) => !prev)}
+            aria-expanded={isExpanded}
+            className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            {isExpanded ? (
+              <>
+                <ChevronUp className="w-3.5 h-3.5" />
+                <span>Hide</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="w-3.5 h-3.5" />
+                <span>Show Scorecard</span>
+              </>
+            )}
           </button>
         </div>
       </div>
 
-      {/* Empty State when no projects exist */}
-      {projects.length === 0 ? (
+      {/* Collapsible Body */}
+      {isExpanded && (projects.length === 0 ? (
         <div className="p-10 text-center">
           <BarChart3 className="w-10 h-10 text-slate-300 mx-auto mb-3" />
           <h3 className="text-sm font-bold text-slate-800">No Contractor Scorecard Data Yet</h3>
@@ -1481,7 +1512,7 @@ export const ContractorPerformanceScorecard: React.FC<ContractorPerformanceScore
             </div>
           )}
         </div>
-      )}
+      ))}
     </section>
   );
 };

@@ -2,45 +2,53 @@ import React, { useState, useMemo } from 'react';
 import {
   TelecomProject,
   MilestoneStage,
-  StandardMilestoneStage,
-  WorkStageAlert
+  WorkStageAlert,
+  FinanceUploadedPo,
+  GreenbookStatus
 } from '../types';
-import { MILESTONE_STAGES, getProjectMilestoneStages } from '../utils/alertEngine';
-import { computeWorkMilestoneTotals } from '../utils/stageAccumulation';
 import {
-  computeFleetPoIssuanceSummary,
-  computeProjectPoSummary,
-  formatRmCurrency
+  formatRmCurrency,
+  parsePoAmount,
+  formatPoDocSize
 } from '../utils/poUtils';
 import { getEotStatusBadgeClass } from '../utils/eotUtils';
 import { generateEotPdf } from '../utils/eotPdfGenerator';
 import {
-  Receipt,
-  Clock,
+  GREENBOOK_FLOW_STEPS,
+  collectGreenbookSubmissions,
+  getGreenbookFlowStepIndex,
+  getGreenbookStatusBadgeClass
+} from '../utils/greenbookUtils';
+import {
   AlertTriangle,
-  TrendingUp,
   ArrowUpRight,
   ChevronRight,
   X,
-  Calendar,
   ExternalLink,
-  ClipboardCheck,
   Filter,
   CalendarClock,
   CheckCircle2,
   XCircle,
   Download,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  BellRing,
+  FilePlus2,
+  PlusCircle,
+  BookOpenCheck,
+  FileText,
+  Send
 } from 'lucide-react';
 
 interface CtsAdminKpiCardsProps {
   projects: TelecomProject[];
   alerts: WorkStageAlert[];
+  financePos?: FinanceUploadedPo[];
   onOpenDetails: (project: TelecomProject) => void;
   onOpenDailyUpdate: (project: TelecomProject, stage?: MilestoneStage) => void;
   onOpenAlertsDrawer: () => void;
   onFilterToRfsAlerts: () => void;
+  onCreateProjectFromPo?: (financePoId: string) => void;
   onReviewEot: (
     projectId: string,
     eotId: string,
@@ -48,49 +56,64 @@ interface CtsAdminKpiCardsProps {
     approvedNewRfsDate?: string,
     decisionRemarks?: string
   ) => void;
+  onReviewGreenbook?: (
+    projectId: string,
+    greenbookId: string,
+    newStatus: GreenbookStatus,
+    remarks?: string
+  ) => void;
   acknowledgedAlertIds?: Set<string>;
   acknowledgedOverdueKeys?: Set<string>;
+  acknowledgedFinancePoIds?: Set<string>;
+  acknowledgedGreenbookIds?: Set<string>;
   onAcknowledgeAlerts?: (alertIds: string[]) => void;
   onAcknowledgeOverdue?: (keys: string[]) => void;
+  onAcknowledgeFinancePos?: (poIds: string[]) => void;
+  onAcknowledgeGreenbooks?: (greenbookIds: string[]) => void;
 }
 
-type CtsKpiKey = 'open-po' | 'overdue-stages' | 'rfs-alerts' | 'avg-milestone' | 'eot-submissions';
-
-const STAGE_SHORT_LABELS: Record<StandardMilestoneStage, string> = {
-  'Digging Hole': 'Digging Hole',
-  'Pole Erected': 'Pole Erected',
-  'Pole Accessories Installation': 'Pole Accessories',
-  'Cable Laying': 'Cable Laying',
-  'Splicing & Testing Commissioning': 'Splicing & Testing'
-};
-
-const STAGE_BAR_COLORS: Record<StandardMilestoneStage, string> = {
-  'Digging Hole': '#f59e0b',
-  'Pole Erected': '#3b82f6',
-  'Pole Accessories Installation': '#06b6d4',
-  'Cable Laying': '#6366f1',
-  'Splicing & Testing Commissioning': '#10b981'
-};
+type CtsKpiKey =
+  | 'new-po-issuance'
+  | 'greenbook-claims'
+  | 'rfs-alerts'
+  | 'eot-submissions';
 
 export const CtsAdminKpiCards: React.FC<CtsAdminKpiCardsProps> = ({
   projects,
   alerts,
+  financePos = [],
   onOpenDetails,
-  onOpenDailyUpdate,
   onOpenAlertsDrawer,
   onFilterToRfsAlerts,
+  onCreateProjectFromPo,
   onReviewEot,
+  onReviewGreenbook,
   acknowledgedAlertIds,
-  acknowledgedOverdueKeys,
+  acknowledgedFinancePoIds,
+  acknowledgedGreenbookIds,
   onAcknowledgeAlerts,
-  onAcknowledgeOverdue
+  onAcknowledgeFinancePos,
+  onAcknowledgeGreenbooks
 }) => {
   const [activeCard, setActiveCard] = useState<CtsKpiKey | null>(null);
   const [isEotPanelExpanded, setIsEotPanelExpanded] = useState<boolean>(false);
   const [reviewApprovedDates, setReviewApprovedDates] = useState<Record<string, string>>({});
   const [reviewRemarks, setReviewRemarks] = useState<Record<string, string>>({});
+  const [greenbookRemarks, setGreenbookRemarks] = useState<Record<string, string>>({});
+  const [greenbookFilter, setGreenbookFilter] = useState<string>('ALL');
 
-  const fleetPoSummary = useMemo(() => computeFleetPoIssuanceSummary(projects), [projects]);
+  const newIssuedPos = useMemo(() => {
+    return (financePos || [])
+      .filter((fp) => !fp.linkedProjectId)
+      .sort((a, b) =>
+        (b.uploadedAt || b.poDate || '').localeCompare(a.uploadedAt || a.poDate || '')
+      );
+  }, [financePos]);
+
+  const newIssuedPoTotalAmount = useMemo(
+    () => newIssuedPos.reduce((acc, fp) => acc + parsePoAmount(fp.poTotalValue), 0),
+    [newIssuedPos]
+  );
 
   const eotStats = useMemo(() => {
     const items: Array<{
@@ -114,77 +137,6 @@ export const CtsAdminKpiCards: React.FC<CtsAdminKpiCardsProps> = ({
     return { items, pendingItems, pendingCount, approvedCount, rejectedCount };
   }, [projects]);
 
-  const kpiStats = useMemo(() => {
-    const openPoProjects: Array<{
-      project: TelecomProject;
-      poSummary: ReturnType<typeof computeProjectPoSummary>;
-    }> = [];
-    let openPoTotalAmount = 0;
-
-    const overdueStageItems: Array<{
-      project: TelecomProject;
-      stage: MilestoneStage;
-      percentage: number;
-      targetDeadline: string;
-    }> = [];
-
-    let sumMilestonePct = 0;
-    const stageSums: Record<StandardMilestoneStage, number> = {
-      'Digging Hole': 0,
-      'Pole Erected': 0,
-      'Pole Accessories Installation': 0,
-      'Cable Laying': 0,
-      'Splicing & Testing Commissioning': 0
-    };
-
-    projects.forEach((p) => {
-      const poSummary = computeProjectPoSummary(p);
-      if (poSummary.poStatus === 'Open PO') {
-        openPoProjects.push({ project: p, poSummary });
-        openPoTotalAmount += poSummary.totalAmount;
-      }
-
-      const totals = computeWorkMilestoneTotals(p);
-      sumMilestonePct += totals.totalCompletionPercentage;
-
-      MILESTONE_STAGES.forEach((stage) => {
-        const m = p.milestones[stage];
-        stageSums[stage] += m?.percentage ?? 0;
-      });
-
-      getProjectMilestoneStages(p).forEach((stage) => {
-        const m = p.milestones[stage];
-        if (m && m.status === 'overdue') {
-          overdueStageItems.push({
-            project: p,
-            stage,
-            percentage: m.percentage ?? 0,
-            targetDeadline: m.targetDeadline
-          });
-        }
-      });
-    });
-
-    const totalCount = projects.length;
-    const avgMilestonePct = totalCount > 0 ? Math.round(sumMilestonePct / totalCount) : 0;
-
-    const stageAverages = MILESTONE_STAGES.map((stage) => ({
-      stage,
-      label: STAGE_SHORT_LABELS[stage],
-      avgPct: totalCount > 0 ? Math.round(stageSums[stage] / totalCount) : 0,
-      color: STAGE_BAR_COLORS[stage]
-    }));
-
-    return {
-      openPoProjects,
-      openPoTotalAmount,
-      formattedOpenPoTotal: formatRmCurrency(openPoTotalAmount),
-      overdueStageItems,
-      avgMilestonePct,
-      stageAverages
-    };
-  }, [projects]);
-
   const criticalAlertsCount = useMemo(
     () => alerts.filter((a) => a.severity === 'critical').length,
     [alerts]
@@ -200,37 +152,59 @@ export const CtsAdminKpiCards: React.FC<CtsAdminKpiCardsProps> = ({
     return map;
   }, [projects]);
 
-  const overdueKeys = useMemo(
-    () => kpiStats.overdueStageItems.map((i) => `stage:${i.project.id}::${i.stage}`),
-    [kpiStats.overdueStageItems]
-  );
+  const greenbookStats = useMemo(() => {
+    const items = collectGreenbookSubmissions(projects);
+    const newlySubmitted = items.filter((i) => i.submission.status === 'Submitted to CTS');
+    const inVerification = items.filter((i) => i.submission.status === 'Under CTS Verification');
+    const forwardedToFinance = items.filter(
+      (i) => i.submission.status === 'Approved & Forwarded to Finance'
+    );
+    const paid = items.filter((i) => i.submission.status === 'Finance Received / Paid');
+    const returned = items.filter((i) => i.submission.status === 'Returned to Contractor');
+    return { items, newlySubmitted, inVerification, forwardedToFinance, paid, returned };
+  }, [projects]);
 
-  const overdueCount = kpiStats.overdueStageItems.length;
+  const filteredGreenbooks = useMemo(() => {
+    if (greenbookFilter === 'ALL') return greenbookStats.items;
+    return greenbookStats.items.filter((i) => i.submission.status === greenbookFilter);
+  }, [greenbookStats.items, greenbookFilter]);
+
   const alertsCount = alerts.length;
   const pendingEotCount = eotStats.pendingCount;
-
-  const hasUnacknowledgedOverdue =
-    overdueCount > 0 &&
-    (!acknowledgedOverdueKeys || overdueKeys.some((k) => !acknowledgedOverdueKeys.has(k)));
+  const newPoCount = newIssuedPos.length;
+  const newGreenbookCount = greenbookStats.newlySubmitted.length;
+  const totalGreenbookCount = greenbookStats.items.length;
 
   const hasUnacknowledgedAlerts =
     alertsCount > 0 &&
     (!acknowledgedAlertIds || alerts.some((a) => !acknowledgedAlertIds.has(a.id)));
 
+  const hasUnacknowledgedNewPos =
+    newPoCount > 0 &&
+    (!acknowledgedFinancePoIds || newIssuedPos.some((po) => !acknowledgedFinancePoIds.has(po.id)));
+
+  const hasUnacknowledgedGreenbooks =
+    newGreenbookCount > 0 &&
+    (!acknowledgedGreenbookIds ||
+      greenbookStats.newlySubmitted.some((item) => !acknowledgedGreenbookIds.has(item.submission.id)));
+
   const toggleCard = (key: CtsKpiKey) => {
-    if (key === 'overdue-stages' && overdueKeys.length > 0) {
-      onAcknowledgeOverdue?.(overdueKeys);
-    }
     if (key === 'rfs-alerts' && alerts.length > 0) {
       onAcknowledgeAlerts?.(alerts.map((a) => a.id));
+    }
+    if (key === 'new-po-issuance' && newIssuedPos.length > 0) {
+      onAcknowledgeFinancePos?.(newIssuedPos.map((po) => po.id));
+    }
+    if (key === 'greenbook-claims' && greenbookStats.newlySubmitted.length > 0) {
+      onAcknowledgeGreenbooks?.(greenbookStats.newlySubmitted.map((item) => item.submission.id));
     }
     setActiveCard((prev) => (prev === key ? null : key));
   };
 
-  const overdueTone = overdueCount > 0 ? 'red' : 'emerald';
+  const newPoTone = newPoCount > 0 ? 'emerald' : 'teal';
+  const greenbookTone = newGreenbookCount > 0 ? 'emerald' : greenbookStats.inVerification.length > 0 ? 'amber' : 'teal';
   const alertsTone =
     criticalAlertsCount > 0 ? 'red' : alertsCount > 0 ? 'amber' : 'emerald';
-  const milestoneTone = kpiStats.avgMilestonePct >= 100 ? 'emerald' : 'teal';
   const eotTone = pendingEotCount > 0 ? 'amber' : 'emerald';
 
   const topLineClass: Record<'teal' | 'amber' | 'red' | 'emerald', string> = {
@@ -249,120 +223,178 @@ export const CtsAdminKpiCards: React.FC<CtsAdminKpiCardsProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* 5 Identical-Structure Executive Glass KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* Card 1: Total Open PO */}
+      {/* 4 Focused Executive Glass KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+
+        {/* Card 2: New PO Issuance (From Finance Upload) */}
         <button
-          id="card-cts-kpi-open-po"
+          id="card-cts-kpi-new-po-issuance"
           type="button"
-          onClick={() => toggleCard('open-po')}
+          onClick={() => toggleCard('new-po-issuance')}
           className={`kpi-glass-card relative overflow-hidden p-5 min-h-[176px] flex flex-col justify-between text-left cursor-pointer group ${
-            activeCard === 'open-po' ? '!border-[#14B8A6]/75 ring-1 ring-[#14B8A6]/45' : ''
-          }`}
-        >
-          <span className={`absolute inset-x-0 top-0 h-[3px] ${topLineClass.teal}`} />
-
-          <div className="space-y-3">
-            <div className="flex items-center gap-2.5">
-              <span className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${iconCircleClass.teal}`}>
-                <Receipt className="w-4 h-4" />
-              </span>
-              <span className="text-[12px] font-medium text-white/70 leading-tight">
-                Total Open PO
-              </span>
-            </div>
-
-            <div>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[32px] leading-none font-bold text-white tabular-nums tracking-tight">
-                  {kpiStats.openPoProjects.length}
-                </span>
-                <span className="text-xs font-semibold text-[#5EEAD4] truncate tabular-nums">
-                  {kpiStats.formattedOpenPoTotal}
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-white/65 truncate">
-                Fleet PO+VO: {fleetPoSummary.formattedTotalIssuance} ({fleetPoSummary.closedPoCount} Closed)
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-xs font-medium text-[#2DD4BF] group-hover:text-teal-200 transition-colors duration-150">
-            <span>{activeCard === 'open-po' ? 'Hide' : 'View'}</span>
-            <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-          </div>
-        </button>
-
-        {/* Card 2: Overdue Stages */}
-        <button
-          id="card-cts-kpi-overdue-stages"
-          type="button"
-          onClick={() => toggleCard('overdue-stages')}
-          className={`kpi-glass-card relative overflow-hidden p-5 min-h-[176px] flex flex-col justify-between text-left cursor-pointer group ${
-            overdueCount > 0
-              ? `!border-red-500/80 hover:!border-red-400 ${
-                  hasUnacknowledgedOverdue
-                    ? 'attention-pulse-red'
-                    : 'attention-glow-steady-red'
+            newPoCount > 0
+              ? `!border-emerald-400/90 !bg-emerald-500/14 hover:!border-emerald-300 ${
+                  hasUnacknowledgedNewPos
+                    ? 'attention-pulse-emerald'
+                    : 'attention-glow-steady-emerald'
                 }`
               : ''
           } ${
-            activeCard === 'overdue-stages' ? 'ring-1 ring-[#14B8A6]/55' : ''
+            activeCard === 'new-po-issuance' ? 'ring-1 ring-emerald-400/75' : ''
           }`}
         >
-          <span className={`absolute inset-x-0 top-0 h-[3px] ${topLineClass[overdueTone]}`} />
+          <span className={`absolute inset-x-0 top-0 h-[3px] ${topLineClass[newPoTone]}`} />
 
           <div className="space-y-3">
-            <div className="flex items-center gap-2.5">
-              <span className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${iconCircleClass[overdueTone]}`}>
-                <Clock className="w-4 h-4" />
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-white/75 leading-tight">
-                <span>Overdue Stages</span>
-                {overdueCount > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className={`w-2 h-2 rounded-full bg-red-500 shrink-0 ${
-                      hasUnacknowledgedOverdue ? 'attention-dot-blink' : ''
-                    }`}
-                  />
-                )}
-              </span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${iconCircleClass[newPoTone]}`}>
+                  {newPoCount > 0 ? <BellRing className="w-4 h-4" /> : <FilePlus2 className="w-4 h-4" />}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-white/80 leading-tight">
+                  <span>New PO Issuance</span>
+                  {newPoCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full bg-emerald-400 shrink-0 ${
+                        hasUnacknowledgedNewPos ? 'attention-dot-blink' : ''
+                      }`}
+                    />
+                  )}
+                </span>
+              </div>
+              {newPoCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[9.5px] font-black tracking-wider uppercase shrink-0">
+                  NEW
+                </span>
+              )}
             </div>
 
             <div>
               <div className="flex items-baseline justify-between gap-2">
                 <span
                   className={`text-[32px] leading-none font-bold tabular-nums tracking-tight ${
-                    overdueCount > 0 ? 'text-red-400' : 'text-white'
+                    newPoCount > 0 ? 'text-emerald-300' : 'text-white'
                   }`}
                 >
-                  {overdueCount}
+                  {newPoCount}
                 </span>
-                {overdueCount === 0 ? (
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 shrink-0">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>All Clear</span>
+                {newPoCount > 0 ? (
+                  <span className="text-xs font-semibold text-emerald-300 truncate tabular-nums">
+                    {formatRmCurrency(newIssuedPoTotalAmount)}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-300 shrink-0">
-                    <span>Past Deadline</span>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>Up to Date</span>
                   </span>
                 )}
               </div>
-              <p className="mt-2 text-xs text-white/65 truncate">
-                Across 5 work milestone stages
+              <p className="mt-2 text-xs text-white/70 truncate">
+                {newPoCount > 0
+                  ? `From Finance: ${newIssuedPos[0].poNumber}${newIssuedPos[0].siteName ? ` · ${newIssuedPos[0].siteName}` : ''}`
+                  : 'No new Finance PO pending'}
               </p>
             </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-xs font-medium text-[#2DD4BF] group-hover:text-teal-200 transition-colors duration-150">
-            <span>{activeCard === 'overdue-stages' ? 'Hide' : 'View'}</span>
+          <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-xs font-medium text-emerald-300 group-hover:text-emerald-200 transition-colors duration-150">
+            <span>{activeCard === 'new-po-issuance' ? 'Hide' : newPoCount > 0 ? 'Review New PO' : 'View'}</span>
             <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
           </div>
         </button>
 
-        {/* Card 3: CTS RFS Alerts */}
+        {/* Card 2: Greenbook / Final Claim Registrations (From Contractor Portals) */}
+        <button
+          id="card-cts-kpi-greenbook"
+          type="button"
+          onClick={() => toggleCard('greenbook-claims')}
+          className={`kpi-glass-card relative overflow-hidden p-5 min-h-[176px] flex flex-col justify-between text-left cursor-pointer group ${
+            newGreenbookCount > 0
+              ? `!border-emerald-400/90 !bg-emerald-500/14 hover:!border-emerald-300 ${
+                  hasUnacknowledgedGreenbooks
+                    ? 'attention-pulse-emerald'
+                    : 'attention-glow-steady-emerald'
+                }`
+              : ''
+          } ${
+            activeCard === 'greenbook-claims' ? 'ring-1 ring-emerald-400/75' : ''
+          }`}
+        >
+          <span className={`absolute inset-x-0 top-0 h-[3px] ${topLineClass[greenbookTone]}`} />
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${iconCircleClass[greenbookTone]}`}>
+                  {newGreenbookCount > 0 ? <BellRing className="w-4 h-4" /> : <BookOpenCheck className="w-4 h-4" />}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-white/80 leading-tight">
+                  <span>Greenbook / Final Claim</span>
+                  {newGreenbookCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full bg-emerald-400 shrink-0 ${
+                        hasUnacknowledgedGreenbooks ? 'attention-dot-blink' : ''
+                      }`}
+                    />
+                  )}
+                </span>
+              </div>
+              {newGreenbookCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[9.5px] font-black tracking-wider uppercase shrink-0">
+                  NEW
+                </span>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span
+                  className={`text-[32px] leading-none font-bold tabular-nums tracking-tight ${
+                    newGreenbookCount > 0 ? 'text-emerald-300' : 'text-white'
+                  }`}
+                >
+                  {newGreenbookCount > 0 ? newGreenbookCount : totalGreenbookCount}
+                </span>
+                {newGreenbookCount > 0 ? (
+                  <span className="text-xs font-semibold text-emerald-300 truncate">
+                    {newGreenbookCount} New · {totalGreenbookCount} Total
+                  </span>
+                ) : totalGreenbookCount > 0 ? (
+                  <span className="text-xs font-semibold text-teal-300 truncate">
+                    {greenbookStats.forwardedToFinance.length + greenbookStats.paid.length} To Finance
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>None Pending</span>
+                  </span>
+                )}
+              </div>
+              <p className="mt-2 text-xs text-white/70 truncate">
+                {newGreenbookCount > 0
+                  ? `${greenbookStats.newlySubmitted[0].project.code} · ${greenbookStats.newlySubmitted[0].submission.poNumber}`
+                  : totalGreenbookCount > 0
+                  ? `${greenbookStats.inVerification.length} Verifying · ${greenbookStats.returned.length} Returned`
+                  : 'Awaiting contractor Greenbook'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-xs font-medium text-emerald-300 group-hover:text-emerald-200 transition-colors duration-150">
+            <span>
+              {activeCard === 'greenbook-claims'
+                ? 'Hide'
+                : newGreenbookCount > 0
+                ? 'Review New Greenbook'
+                : 'View Flow'}
+            </span>
+            <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          </div>
+        </button>
+
+        {/* Card 2: CTS RFS Alerts */}
         <button
           id="card-cts-kpi-rfs-alerts"
           type="button"
@@ -445,52 +477,7 @@ export const CtsAdminKpiCards: React.FC<CtsAdminKpiCardsProps> = ({
           </div>
         </button>
 
-        {/* Card 4: Avg Milestone Completion */}
-        <button
-          id="card-cts-kpi-avg-milestone"
-          type="button"
-          onClick={() => toggleCard('avg-milestone')}
-          className={`kpi-glass-card relative overflow-hidden p-5 min-h-[176px] flex flex-col justify-between text-left cursor-pointer group ${
-            activeCard === 'avg-milestone' ? '!border-[#14B8A6]/75 ring-1 ring-[#14B8A6]/45' : ''
-          }`}
-        >
-          <span className={`absolute inset-x-0 top-0 h-[3px] ${topLineClass[milestoneTone]}`} />
-
-          <div className="space-y-3">
-            <div className="flex items-center gap-2.5">
-              <span className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${iconCircleClass[milestoneTone]}`}>
-                <TrendingUp className="w-4 h-4" />
-              </span>
-              <span className="text-[12px] font-medium text-white/70 leading-tight">
-                Avg Milestone
-              </span>
-            </div>
-
-            <div>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[32px] leading-none font-bold text-white tabular-nums tracking-tight">
-                  {kpiStats.avgMilestonePct}%
-                </span>
-                <span className="text-xs font-medium text-white/65 tabular-nums">
-                  {projects.length} site{projects.length !== 1 ? 's' : ''}
-                </span>
-              </div>
-              <div className="mt-2.5 w-full h-1.5 bg-white/12 rounded-full overflow-hidden">
-                <div
-                  className="h-full rounded-full teal-progress-glow transition-all duration-300"
-                  style={{ width: `${kpiStats.avgMilestonePct}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-xs font-medium text-[#2DD4BF] group-hover:text-teal-200 transition-colors duration-150">
-            <span>{activeCard === 'avg-milestone' ? 'Hide' : 'View'}</span>
-            <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-          </div>
-        </button>
-
-        {/* Card 5: Contractor EOT Submissions (Pending Approval Only) */}
+        {/* Card 3: Contractor EOT Submissions (Pending Approval Only) */}
         <button
           id="card-cts-kpi-eot"
           type="button"
@@ -577,10 +564,9 @@ export const CtsAdminKpiCards: React.FC<CtsAdminKpiCardsProps> = ({
           <div className="px-5 py-3.5 bg-[#F7F9FC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[13px] font-semibold uppercase tracking-[0.06em] text-slate-800">
-                {activeCard === 'open-po' && `Open PO Projects (${kpiStats.openPoProjects.length}) — ${kpiStats.formattedOpenPoTotal}`}
-                {activeCard === 'overdue-stages' && `Past-Deadline Work Milestone Stages (${kpiStats.overdueStageItems.length})`}
+                {activeCard === 'new-po-issuance' && `New PO Issuance Uploaded from Finance (${newIssuedPos.length}) — ${formatRmCurrency(newIssuedPoTotalAmount)}`}
+                {activeCard === 'greenbook-claims' && `Greenbook / Final Claim Registrations (${greenbookStats.items.length} Total · ${newGreenbookCount} New)`}
                 {activeCard === 'rfs-alerts' && `CTS RFS Target Alerts (${alerts.length} · ${criticalAlertsCount} Critical / ${majorAlertsCount} Major)`}
-                {activeCard === 'avg-milestone' && `Avg Work Milestone Completion Breakdown (${kpiStats.avgMilestonePct}%)`}
                 {activeCard === 'eot-submissions' && `Pending EOT Approvals (${eotStats.pendingCount})`}
               </span>
             </div>
@@ -618,97 +604,310 @@ export const CtsAdminKpiCards: React.FC<CtsAdminKpiCardsProps> = ({
           </div>
 
           <div className="p-5">
-            {/* Open PO Detail Table */}
-            {activeCard === 'open-po' && (
-              kpiStats.openPoProjects.length === 0 ? (
-                <p className="text-xs text-slate-500 text-center py-4">No Open PO projects found.</p>
+            {/* New PO Issuance (Uploaded from Finance) Detail */}
+            {activeCard === 'new-po-issuance' && (
+              newIssuedPos.length === 0 ? (
+                <p className="text-xs text-emerald-700 font-semibold text-center py-4">
+                  No new Finance PO uploads waiting for project assignment.
+                </p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 max-h-80 overflow-y-auto pr-1">
-                  {kpiStats.openPoProjects.map(({ project, poSummary }) => (
+                  {newIssuedPos.map((po) => (
                     <div
-                      key={project.id}
-                      onClick={() => onOpenDetails(project)}
-                      className="p-3 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/30 cursor-pointer transition-all flex flex-col justify-between"
+                      key={po.id}
+                      className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/40 flex flex-col justify-between gap-2.5"
                     >
-                      <div>
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <span className="text-xs font-extrabold text-slate-900">{project.code}</span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                            {poSummary.poStatus}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold font-mono text-slate-900 truncate">
+                            {po.poNumber}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white shrink-0">
+                            New PO
                           </span>
                         </div>
-                        <p className="text-xs font-semibold text-slate-700 line-clamp-1">{project.name}</p>
-                        <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-                          <span className="truncate">{project.contractor}</span>
-                          <span className="font-bold text-emerald-700 shrink-0">{poSummary.formattedTotal}</span>
+                        {po.siteName && (
+                          <p className="text-xs font-bold text-slate-900 line-clamp-1">
+                            {po.siteName}
+                          </p>
+                        )}
+                        {po.linkName && (
+                          <p className="text-[11px] text-slate-600 line-clamp-1">
+                            Link: {po.linkName}
+                          </p>
+                        )}
+                        <div className="pt-1 flex items-center justify-between text-[11px]">
+                          <span className="text-slate-600 truncate">{po.vendor || 'Vendor TBD'}</span>
+                          <span className="font-extrabold text-emerald-700 shrink-0 tabular-nums">
+                            {po.poTotalValue || 'RM 0'}
+                          </span>
                         </div>
-                        <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
-                          <span>PO: {project.poNumber || '-'}</span>
-                          <span>RFS: {project.ctsRfsDate || '-'}</span>
+                        <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
+                          <span>PO Date: {po.poDate || '-'}</span>
+                          <span>RFS: {po.rfsDate || '-'}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          Uploaded by {po.uploadedBy || 'Finance'}
                         </div>
                       </div>
-                      <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-bold text-blue-700">
-                        <span>Open Project Detail</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </div>
+                      {onCreateProjectFromPo && (
+                        <button
+                          type="button"
+                          onClick={() => onCreateProjectFromPo(po.id)}
+                          className="w-full py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <PlusCircle className="w-3.5 h-3.5" />
+                          <span>Create Project with this PO</span>
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
               )
             )}
 
-            {/* Overdue Milestone Stages Detail */}
-            {activeCard === 'overdue-stages' && (
-              kpiStats.overdueStageItems.length === 0 ? (
-                <p className="text-xs text-emerald-700 font-semibold text-center py-4">
-                  All work milestone stages are within their target deadlines.
-                </p>
-              ) : (
-                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                  {kpiStats.overdueStageItems.map((item) => (
-                    <div
-                      key={`${item.project.id}-${item.stage}`}
-                      className="p-3 rounded-xl border border-amber-200 bg-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+            {/* Greenbook / Final Claim Review & Approval Flow Detail */}
+            {activeCard === 'greenbook-claims' && (
+              <div className="space-y-3">
+                {/* Filter Tabs */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {[
+                    { key: 'ALL', label: `All (${greenbookStats.items.length})` },
+                    { key: 'Submitted to CTS', label: `New Registered (${greenbookStats.newlySubmitted.length})` },
+                    { key: 'Under CTS Verification', label: `CTS Verification (${greenbookStats.inVerification.length})` },
+                    { key: 'Approved & Forwarded to Finance', label: `Sent to Finance (${greenbookStats.forwardedToFinance.length})` },
+                    { key: 'Finance Received / Paid', label: `Finance Received (${greenbookStats.paid.length})` },
+                    { key: 'Returned to Contractor', label: `Returned (${greenbookStats.returned.length})` }
+                  ].map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setGreenbookFilter(tab.key)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        greenbookFilter === tab.key
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-black text-slate-900">{item.project.code}</span>
-                          <span className="text-xs font-semibold text-slate-700 truncate">{item.project.name}</span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                            {item.stage} ({item.percentage}%)
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-3 flex-wrap">
-                          <span className="flex items-center gap-1 text-rose-700 font-semibold">
-                            <Calendar className="w-3 h-3" />
-                            <span>Stage Deadline: {item.targetDeadline}</span>
-                          </span>
-                          <span>Contractor: {item.project.contractor}</span>
-                          <span>District: {item.project.region}</span>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onOpenDetails(item.project)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold flex items-center gap-1"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>Detail</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenDailyUpdate(item.project, item.stage)}
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1"
-                        >
-                          <ClipboardCheck className="w-3 h-3" />
-                          <span>Update</span>
-                        </button>
-                      </div>
-                    </div>
+                      {tab.label}
+                    </button>
                   ))}
                 </div>
-              )
+
+                {filteredGreenbooks.length === 0 ? (
+                  <p className="text-xs text-slate-500 text-center py-6">
+                    No Greenbook / Final Claim submissions in this stage yet. Contractors can submit Greenbook / Final Claims from any Contractor Portal.
+                  </p>
+                ) : (
+                  <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                    {filteredGreenbooks.map(({ project, submission }) => {
+                      const activeStepIdx = getGreenbookFlowStepIndex(submission.status);
+                      const isReturned = submission.status === 'Returned to Contractor';
+                      const isNew = submission.status === 'Submitted to CTS';
+                      const draftNote = greenbookRemarks[submission.id] ?? submission.ctsRemarks ?? '';
+
+                      return (
+                        <div
+                          key={submission.id}
+                          className={`p-3.5 rounded-xl border space-y-2.5 ${
+                            isNew
+                              ? 'bg-emerald-50/50 border-emerald-300'
+                              : isReturned
+                              ? 'bg-rose-50/40 border-rose-200'
+                              : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between flex-wrap gap-2">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {isNew && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9.5px] font-black uppercase">
+                                    NEW
+                                  </span>
+                                )}
+                                <span className="px-2 py-0.5 rounded bg-slate-900 text-white font-mono text-[10px] font-bold">
+                                  {submission.greenbookRefNo}
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-bold">
+                                  To: {submission.submittedTo || 'CTS Project'}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                    submission.targetType === 'VO_PO'
+                                      ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                      : 'bg-slate-100 text-slate-800 border-slate-200'
+                                  }`}
+                                >
+                                  {submission.targetType === 'VO_PO' ? '+VO PO' : 'Base PO'}: {submission.poNumber}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getGreenbookStatusBadgeClass(
+                                    submission.status
+                                  )}`}
+                                >
+                                  {submission.status}
+                                </span>
+                              </div>
+
+                              <div className="text-xs font-extrabold text-slate-900">
+                                [{project.code}] {project.name}
+                              </div>
+
+                              <div className="text-[11px] text-slate-600 flex items-center gap-3 flex-wrap">
+                                <span>
+                                  Contractor: <strong className="text-slate-800">{submission.contractor}</strong>
+                                </span>
+                                <span>
+                                  Submitted: <strong className="text-slate-800">{submission.submittedDate}</strong> by{' '}
+                                  <strong className="text-slate-800">{submission.submittedBy}</strong>
+                                </span>
+                                {submission.documentName && (
+                                  <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                                    <FileText className="w-3 h-3" />
+                                    <span>
+                                      {submission.documentName}
+                                      {submission.documentSizeBytes
+                                        ? ` (${formatPoDocSize(submission.documentSizeBytes)})`
+                                        : ''}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {submission.documentDataUrl && (
+                                <a
+                                  href={submission.documentDataUrl}
+                                  download={submission.documentName || `${submission.greenbookRefNo}.pdf`}
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>Doc</span>
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onOpenDetails(project)}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Project Detail</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 4-Step Flow Indicator */}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                            {GREENBOOK_FLOW_STEPS.map((step, idx) => {
+                              const isCompleted = !isReturned && activeStepIdx >= idx;
+                              const isCurrent = !isReturned && activeStepIdx === idx;
+                              return (
+                                <div
+                                  key={step.key}
+                                  className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 ${
+                                    isReturned && idx === 0
+                                      ? 'bg-rose-100 border-rose-300 text-rose-900'
+                                      : isCurrent
+                                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                                      : isCompleted
+                                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                      : 'bg-slate-50 border-slate-200 text-slate-400'
+                                  }`}
+                                >
+                                  <span>{idx + 1}.</span>
+                                  <span className="truncate">{step.label}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {submission.remarks && (
+                            <p className="text-[11px] text-slate-600 bg-white/80 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                              <strong className="text-slate-800">Contractor Remarks:</strong> {submission.remarks}
+                            </p>
+                          )}
+
+                          {submission.financeRemarks && (
+                            <p className="text-[11px] text-teal-800 bg-teal-50/70 px-2.5 py-1.5 rounded-lg border border-teal-200">
+                              <strong>Finance Note ({submission.financeReceivedBy || 'Finance'}):</strong>{' '}
+                              {submission.financeRemarks}
+                            </p>
+                          )}
+
+                          {/* CTS Verification / Forward to Finance Controls */}
+                          {onReviewGreenbook && submission.status !== 'Finance Received / Paid' && (
+                            <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                              <input
+                                type="text"
+                                value={draftNote}
+                                onChange={(e) =>
+                                  setGreenbookRemarks((prev) => ({
+                                    ...prev,
+                                    [submission.id]: e.target.value
+                                  }))
+                                }
+                                placeholder="CTS verification or return remarks..."
+                                className="flex-1 min-w-[200px] bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                              />
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {submission.status === 'Submitted to CTS' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onReviewGreenbook(
+                                        project.id,
+                                        submission.id,
+                                        'Under CTS Verification',
+                                        draftNote
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    Verify (In Review)
+                                  </button>
+                                )}
+                                {submission.status !== 'Approved & Forwarded to Finance' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onReviewGreenbook(
+                                        project.id,
+                                        submission.id,
+                                        'Approved & Forwarded to Finance',
+                                        draftNote
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Send className="w-3 h-3" />
+                                    <span>Approve &amp; Send to Finance</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onReviewGreenbook(
+                                      project.id,
+                                      submission.id,
+                                      'Returned to Contractor',
+                                      draftNote
+                                    )
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <XCircle className="w-3 h-3" />
+                                  <span>Return</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
 
             {/* CTS RFS Alerts Detail */}
@@ -771,33 +970,6 @@ export const CtsAdminKpiCards: React.FC<CtsAdminKpiCardsProps> = ({
                   })}
                 </div>
               )
-            )}
-
-            {/* Avg Milestone Breakdown Detail */}
-            {activeCard === 'avg-milestone' && (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                  {kpiStats.stageAverages.map((item) => (
-                    <div
-                      key={item.stage}
-                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/70"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <span className="text-[11px] font-bold text-slate-700 truncate" title={item.stage}>
-                          {item.label}
-                        </span>
-                        <span className="text-xs font-black text-slate-900">{item.avgPct}%</span>
-                      </div>
-                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{ width: `${item.avgPct}%`, backgroundColor: item.color }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
             )}
 
             {/* Empty State if EOT drawer clicked with 0 pending submissions */}

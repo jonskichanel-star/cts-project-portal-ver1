@@ -12,6 +12,7 @@ import {
   DailyUpdateLog,
   ContractorCheckInOutLog,
   SiteWorkerEntry,
+  SiteSafetyDocument,
   WeatherOption,
   WorkStageAlert, 
   QueuedOfflineAction, 
@@ -19,7 +20,9 @@ import {
   GroupByOption,
   ProjectStatusChoice,
   EotApplication,
-  FinanceUploadedPo
+  FinanceUploadedPo,
+  GreenbookStatus,
+  GreenbookSubmission
 } from './types';
 import { 
   loadProjects, 
@@ -48,6 +51,7 @@ import {
 } from './utils/alertEngine';
 import { computeProjectPoSummary } from './utils/poUtils';
 import { computeEotExtensionDays, generateNextEotRefNo } from './utils/eotUtils';
+import { GreenbookSubmitPayload, generateNextGreenbookRefNo } from './utils/greenbookUtils';
 import {
   CONTRACTOR_CHOICES,
   getAllContractors,
@@ -191,6 +195,7 @@ export default function App() {
   // Selected Project for Inspection & Updates
   const [currentView, setCurrentView] = useState<'dashboard' | 'add-project' | 'access-list'>('dashboard');
   const [editingProject, setEditingProject] = useState<TelecomProject | null>(null);
+  const [preselectedFinancePoIdForAdd, setPreselectedFinancePoIdForAdd] = useState<string | null>(null);
   const [selectedProject, setSelectedProject] = useState<TelecomProject | null>(null);
   const [detailModalProject, setDetailModalProject] = useState<TelecomProject | null>(null);
   const [dailyUpdateModalProject, setDailyUpdateModalProject] = useState<TelecomProject | null>(null);
@@ -205,9 +210,41 @@ export default function App() {
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState<boolean>(false);
   const [isSlidePresentationOpen, setIsSlidePresentationOpen] = useState<boolean>(false);
 
-  // Session-only Attention Glow Acknowledgment State (stops pulse until a NEW alert/overdue arrives)
+  // Session-only Attention Glow Acknowledgment State (stops pulse until a NEW alert/overdue/PO arrives)
   const [acknowledgedAlertIds, setAcknowledgedAlertIds] = useState<Set<string>>(() => new Set());
   const [acknowledgedOverdueKeys, setAcknowledgedOverdueKeys] = useState<Set<string>>(() => new Set());
+  const [acknowledgedFinancePoIds, setAcknowledgedFinancePoIds] = useState<Set<string>>(() => new Set());
+  const [acknowledgedGreenbookIds, setAcknowledgedGreenbookIds] = useState<Set<string>>(() => new Set());
+
+  const handleAcknowledgeFinancePos = useCallback((poIds: string[]) => {
+    if (poIds.length === 0) return;
+    setAcknowledgedFinancePoIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      poIds.forEach((id) => {
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const handleAcknowledgeGreenbooks = useCallback((greenbookIds: string[]) => {
+    if (greenbookIds.length === 0) return;
+    setAcknowledgedGreenbookIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      greenbookIds.forEach((id) => {
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, []);
 
   const handleAcknowledgeAlerts = useCallback((alertIds: string[]) => {
     if (alertIds.length === 0) return;
@@ -1492,6 +1529,7 @@ export default function App() {
       ptwDocumentSizeBytes?: number;
       ptwDocumentType?: string;
       ptwDocumentDataUrl?: string;
+      hirarcDocumentName?: string;
       workersOnSite?: SiteWorkerEntry[];
     }
   ) => {
@@ -1526,6 +1564,7 @@ export default function App() {
       ptwDocumentSizeBytes: entry.ptwDocumentSizeBytes,
       ptwDocumentType: entry.ptwDocumentType?.trim() || undefined,
       ptwDocumentDataUrl: entry.ptwDocumentDataUrl || undefined,
+      hirarcDocumentName: entry.hirarcDocumentName?.trim() || undefined,
       workersOnSite: cleanedWorkers.length > 0 ? cleanedWorkers : undefined
     };
 
@@ -1552,6 +1591,7 @@ export default function App() {
       const detailParts: string[] = [];
       if (entry.remarks.trim()) detailParts.push(entry.remarks.trim());
       if (newLog.ptwDocumentName) detailParts.push(`PTW: ${newLog.ptwDocumentName}`);
+      if (newLog.hirarcDocumentName) detailParts.push(`HIRARC: ${newLog.hirarcDocumentName}`);
       if (cleanedWorkers.length > 0) {
         detailParts.push(
           `Workers on site (${cleanedWorkers.length}): ${cleanedWorkers
@@ -1580,7 +1620,81 @@ export default function App() {
     }
 
     showToast(
-      `${entry.action === 'check_in' ? 'Checked In' : 'Checked Out'} logged for ${target.code} (${entry.weatherCondition}${cleanedWorkers.length > 0 ? `, ${cleanedWorkers.length} worker${cleanedWorkers.length === 1 ? '' : 's'}` : ''}${newLog.ptwDocumentName ? ', PTW attached' : ''}).`,
+      `${entry.action === 'check_in' ? 'Checked In' : 'Checked Out'} logged for ${target.code} (${entry.weatherCondition}${cleanedWorkers.length > 0 ? `, ${cleanedWorkers.length} worker${cleanedWorkers.length === 1 ? '' : 's'}` : ''}${newLog.ptwDocumentName ? ', Active PTW' : ''}).`,
+      'success'
+    );
+  };
+
+  // One-Time Project PTW & HIRARC Document Upload / Renewal (re-upload only when expired)
+  const handleUpdateSiteSafetyDocs = (
+    projectId: string,
+    updates: { ptw?: SiteSafetyDocument; hirarc?: SiteSafetyDocument }
+  ) => {
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+    if (activeContractorOrg && !isSameContractor(target.contractor, activeContractorOrg)) return;
+
+    const normalizedHirarc = updates.hirarc
+      ? { ...updates.hirarc, expiryDate: undefined }
+      : undefined;
+
+    const nextSafetyDocs = {
+      ...(target.safetyDocuments || {}),
+      ...(updates.ptw ? { ptw: updates.ptw } : {}),
+      ...(normalizedHirarc ? { hirarc: normalizedHirarc } : {})
+    };
+
+    const updated = projects.map((p) => {
+      if (p.id !== projectId) return p;
+      return {
+        ...p,
+        safetyDocuments: nextSafetyDocs,
+        lastSyncAt: new Date().toISOString()
+      };
+    });
+
+    setProjects(updated);
+    saveProjects(updated);
+
+    const refreshed = updated.find((p) => p.id === projectId) || null;
+    const uploadedLabels: string[] = [];
+    if (updates.ptw) {
+      uploadedLabels.push(
+        `PTW (${updates.ptw.fileName}${updates.ptw.expiryDate ? `, valid until ${updates.ptw.expiryDate}` : ''})`
+      );
+    }
+    if (normalizedHirarc) {
+      uploadedLabels.push(`HIRARC (${normalizedHirarc.fileName}, no expiry)`);
+    }
+
+    if (refreshed) {
+      if (detailModalProject && detailModalProject.id === projectId) {
+        setDetailModalProject(refreshed);
+      }
+      if (selectedProject && selectedProject.id === projectId) {
+        setSelectedProject(refreshed);
+      }
+      void runFirebaseTask(async (user) => {
+        await saveProjectToFirebase(
+          user,
+          refreshed,
+          actorDisplayName,
+          dashboardRole,
+          verifiedAccess?.role === 'contractor'
+        );
+        await logHistoryToCloud(user, {
+          actionType: 'CHECK_IN_OUT_LOGGED',
+          projectId: refreshed.id,
+          projectCode: refreshed.code,
+          projectName: refreshed.name,
+          contractor: refreshed.contractor,
+          summary: `Uploaded site safety document for ${refreshed.code}: ${uploadedLabels.join(' & ')}.`
+        });
+      });
+    }
+
+    showToast(
+      `Saved ${uploadedLabels.join(' & ')} for ${target.code}.`,
       'success'
     );
   };
@@ -2762,6 +2876,186 @@ export default function App() {
     );
   };
 
+  // Contractor Greenbook / Final Claim Submission — sent to CTS Project Dashboard (Master & Rollout) & visible in Finance
+  const handleSubmitGreenbook = (projectId: string, payload: GreenbookSubmitPayload) => {
+    if (!isContractorScope) return;
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+    if (activeContractorOrg && !isSameContractor(target.contractor, activeContractorOrg)) return;
+
+    const nowIso = new Date().toISOString();
+    const todayIso = nowIso.split('T')[0];
+
+    const newSubmission: GreenbookSubmission = {
+      id: `gb-${Date.now()}`,
+      greenbookRefNo: generateNextGreenbookRefNo(projects),
+      projectId: target.id,
+      contractor: target.contractor,
+      targetType: payload.targetType,
+      poNumber: payload.poNumber.trim() || target.poNumber || target.code,
+      voId: payload.voId,
+      submittedTo: payload.submittedTo.trim() || 'CTS Project',
+      submittedDate: payload.submittedDate || todayIso,
+      submittedBy: payload.submittedBy.trim() || authSession?.displayName || `${target.contractor} Officer`,
+      submittedAt: nowIso,
+      remarks: payload.remarks?.trim() || undefined,
+      documentName: payload.documentName,
+      documentSizeBytes: payload.documentSizeBytes,
+      documentType: payload.documentType,
+      documentDataUrl: payload.documentDataUrl,
+      status: 'Submitted to CTS'
+    };
+
+    const recalculated = recalculateProjectMetrics({
+      ...target,
+      greenbookSubmissions: [newSubmission, ...(target.greenbookSubmissions || [])],
+      lastSyncAt: nowIso
+    });
+
+    if (!isOnline) {
+      const offlineAction: QueuedOfflineAction = {
+        id: `offline-action-${Date.now()}`,
+        type: 'UPDATE_PROJECT',
+        projectId: recalculated.id,
+        timestamp: nowIso,
+        payload: recalculated,
+        retryCount: 0
+      };
+      addToOfflineQueue(offlineAction);
+      setOfflineQueue(getOfflineQueue());
+    }
+
+    const updatedList = projects.map((p) => (p.id === recalculated.id ? recalculated : p));
+    setProjects(updatedList);
+    saveProjects(updatedList);
+
+    if (isOnline) {
+      void runFirebaseTask(async (user) => {
+        await saveProjectToFirebase(user, recalculated, actorDisplayName, dashboardRole, verifiedAccess?.role === 'contractor');
+        await logHistoryToCloud(user, {
+          actionType: 'GREENBOOK_SUBMITTED',
+          projectId: recalculated.id,
+          projectCode: recalculated.code,
+          projectName: recalculated.name,
+          contractor: recalculated.contractor,
+          summary: `Registered Greenbook / Final Claim ${newSubmission.greenbookRefNo} (To: ${newSubmission.submittedTo}) for ${
+            newSubmission.targetType === 'VO_PO' ? 'VO PO' : 'Base PO'
+          } ${newSubmission.poNumber}.`,
+          details: newSubmission.remarks
+        });
+      });
+    }
+
+    if (selectedProject && selectedProject.id === recalculated.id) {
+      setSelectedProject(recalculated);
+    }
+    if (detailModalProject && detailModalProject.id === recalculated.id) {
+      setDetailModalProject(recalculated);
+    }
+
+    showToast(
+      `Greenbook / Final Claim ${newSubmission.greenbookRefNo} submitted to ${newSubmission.submittedTo} for ${newSubmission.poNumber}.`,
+      'success'
+    );
+  };
+
+  // CTS Project Dashboard (Master / Rollout) & Finance Department Greenbook / Final Claim Review & Flow Update
+  const handleReviewGreenbook = (
+    projectId: string,
+    greenbookId: string,
+    newStatus: GreenbookStatus,
+    remarks?: string
+  ) => {
+    const isFinanceReviewer = dashboardRole === 'finance-admin';
+    if (!isMasterAdmin && !isCtsOperationsDashboard && !isFinanceReviewer) return;
+
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+
+    const existingList = target.greenbookSubmissions || [];
+    const targetSubmission = existingList.find((gb) => gb.id === greenbookId);
+    if (!targetSubmission) return;
+
+    const nowIso = new Date().toISOString();
+    const reviewerName =
+      authSession?.displayName || (isFinanceReviewer ? 'Finance Officer' : 'CTS Admin');
+    const trimmedRemarks = remarks?.trim() || undefined;
+
+    const updatedSubmissions: GreenbookSubmission[] = existingList.map((gb) => {
+      if (gb.id !== greenbookId) return gb;
+      if (newStatus === 'Finance Received / Paid') {
+        return {
+          ...gb,
+          status: newStatus,
+          financeReceivedBy: reviewerName,
+          financeReceivedAt: nowIso,
+          financeRemarks: trimmedRemarks ?? gb.financeRemarks
+        };
+      }
+      return {
+        ...gb,
+        status: newStatus,
+        reviewedBy: reviewerName,
+        reviewedAt: nowIso,
+        ctsRemarks: trimmedRemarks ?? gb.ctsRemarks,
+        forwardedToFinanceAt:
+          newStatus === 'Approved & Forwarded to Finance'
+            ? nowIso
+            : gb.forwardedToFinanceAt
+      };
+    });
+
+    const recalculated = recalculateProjectMetrics({
+      ...target,
+      greenbookSubmissions: updatedSubmissions,
+      lastSyncAt: nowIso
+    });
+
+    if (!isOnline) {
+      const offlineAction: QueuedOfflineAction = {
+        id: `offline-action-${Date.now()}`,
+        type: 'UPDATE_PROJECT',
+        projectId: recalculated.id,
+        timestamp: nowIso,
+        payload: recalculated,
+        retryCount: 0
+      };
+      addToOfflineQueue(offlineAction);
+      setOfflineQueue(getOfflineQueue());
+    }
+
+    const updatedList = projects.map((p) => (p.id === recalculated.id ? recalculated : p));
+    setProjects(updatedList);
+    saveProjects(updatedList);
+
+    if (isOnline) {
+      void runFirebaseTask(async (user) => {
+        await saveProjectToFirebase(user, recalculated, actorDisplayName, dashboardRole, false);
+        await logHistoryToCloud(user, {
+          actionType: 'GREENBOOK_UPDATED',
+          projectId: recalculated.id,
+          projectCode: recalculated.code,
+          projectName: recalculated.name,
+          contractor: recalculated.contractor,
+          summary: `${targetSubmission.greenbookRefNo} (${targetSubmission.poNumber}) updated to "${newStatus}" by ${reviewerName}.`,
+          details: trimmedRemarks
+        });
+      });
+    }
+
+    if (selectedProject && selectedProject.id === recalculated.id) {
+      setSelectedProject(recalculated);
+    }
+    if (detailModalProject && detailModalProject.id === recalculated.id) {
+      setDetailModalProject(recalculated);
+    }
+
+    showToast(
+      `${targetSubmission.greenbookRefNo} (${recalculated.code}) marked as ${newStatus}.`,
+      newStatus === 'Returned to Contractor' ? 'info' : 'success'
+    );
+  };
+
   // Filtered Projects List (scoped to active CTS Project or CTS Network dashboard)
   const filteredProjects = useMemo(() => {
     return activeCtsProjects.filter((p) => {
@@ -3163,18 +3457,27 @@ export default function App() {
         <div className="flex-1 w-full py-6 px-4 sm:px-6 lg:px-8">
           <div className="max-w-7xl mx-auto solid-surface text-slate-900 overflow-hidden">
             <AddProjectPage
-              key={editingProject ? editingProject.id : `new-project-${dashboardRole}`}
+              key={
+                editingProject
+                  ? editingProject.id
+                  : `new-project-${dashboardRole}-${preselectedFinancePoIdForAdd || 'blank'}`
+              }
               onBackToDashboard={() => {
                 setEditingProject(null);
+                setPreselectedFinancePoIdForAdd(null);
                 setCurrentView('dashboard');
               }}
-              onSubmitProject={(newProject, openDetailImmediately) => handleAddNewProject(newProject, openDetailImmediately)}
+              onSubmitProject={(newProject, openDetailImmediately) => {
+                setPreselectedFinancePoIdForAdd(null);
+                handleAddNewProject(newProject, openDetailImmediately);
+              }}
               editingProject={editingProject}
               onUpdateProject={(updatedProject, openDetailImmediately) => handleUpdateProject(updatedProject, openDetailImmediately)}
               existingProjectsCount={projects.length}
               projectTypes={projectTypes}
               contractors={contractors}
               financePos={financePos}
+              initialFinancePoId={preselectedFinancePoIdForAdd || undefined}
               defaultDivision={isCtsNetworkDashboard ? 'cts-network' : 'cts-project'}
               canChooseDivision={isMasterAdmin}
               onAddProjectType={handleAddProjectType}
@@ -3203,6 +3506,7 @@ export default function App() {
             }}
             onOpenOfflineQueue={() => setIsOfflineDrawerOpen(true)}
             onLogCheckInOut={handleLogCheckInOut}
+            onUpdateSiteSafetyDocs={handleUpdateSiteSafetyDocs}
             defaultActorName={actorDisplayName}
             acknowledgedAlertIds={acknowledgedAlertIds}
             acknowledgedOverdueKeys={acknowledgedOverdueKeys}
@@ -3254,6 +3558,9 @@ export default function App() {
             onOpenAlerts={handleOpenAlertsWithAcknowledge}
             acknowledgedAlertIds={acknowledgedAlertIds}
             onAcknowledgeAlerts={handleAcknowledgeAlerts}
+            onReviewGreenbook={handleReviewGreenbook}
+            acknowledgedGreenbookIds={acknowledgedGreenbookIds}
+            onAcknowledgeGreenbooks={handleAcknowledgeGreenbooks}
           />
         </main>
       ) : dashboardRole === 'management-admin' ? (
@@ -3354,6 +3661,7 @@ export default function App() {
             <CtsAdminKpiCards
               projects={activeCtsProjects}
               alerts={activeCtsAlerts}
+              financePos={financePos}
               onOpenDetails={(p) => {
                 setSelectedProject(p);
                 setDetailModalProject(p);
@@ -3365,16 +3673,26 @@ export default function App() {
                 const listEl = document.getElementById('cts-project-list');
                 if (listEl) listEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}
+              onCreateProjectFromPo={(poId) => {
+                setEditingProject(null);
+                setPreselectedFinancePoIdForAdd(poId);
+                setCurrentView('add-project');
+              }}
               onReviewEot={handleReviewEot}
+              onReviewGreenbook={handleReviewGreenbook}
               acknowledgedAlertIds={acknowledgedAlertIds}
               acknowledgedOverdueKeys={acknowledgedOverdueKeys}
+              acknowledgedFinancePoIds={acknowledgedFinancePoIds}
+              acknowledgedGreenbookIds={acknowledgedGreenbookIds}
               onAcknowledgeAlerts={handleAcknowledgeAlerts}
               onAcknowledgeOverdue={handleAcknowledgeOverdue}
+              onAcknowledgeFinancePos={handleAcknowledgeFinancePos}
+              onAcknowledgeGreenbooks={handleAcknowledgeGreenbooks}
             />
           </section>
 
-          {/* Section 02: Search, Filters & Project Directory (Solid Light Surfaces) */}
-          <section className="space-y-4">
+          {/* Section 02: Unified Search, Filters & Project Directory */}
+          <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[13px] font-semibold uppercase tracking-[0.08em] text-white/70">
                 02 · {isCtsNetworkDashboard ? 'Rollout Site Directory & Filters' : 'Project Directory & Filters'}
@@ -3383,18 +3701,6 @@ export default function App() {
                 Showing {filteredProjects.length} of {activeCtsProjects.length}
               </span>
             </div>
-            <ProjectFilters
-              filters={filters}
-              onFilterChange={setFilters}
-              regions={regions}
-              technicians={technicians}
-              projectTypes={projectTypes}
-              contractors={contractors}
-              onAddProjectType={handleAddProjectType}
-              onAddContractor={handleAddContractor}
-              totalResultsCount={filteredProjects.length}
-              totalAlertsCount={activeCtsAlerts.length}
-            />
 
             <CtsAdminProjectList
               projects={filteredProjects}
@@ -3407,6 +3713,21 @@ export default function App() {
                   : 'CTS Project List'
               }
               showDivisionBadge={false}
+              filterBar={
+                <ProjectFilters
+                  embedded
+                  filters={filters}
+                  onFilterChange={setFilters}
+                  regions={regions}
+                  technicians={technicians}
+                  projectTypes={projectTypes}
+                  contractors={contractors}
+                  onAddProjectType={handleAddProjectType}
+                  onAddContractor={handleAddContractor}
+                  totalResultsCount={filteredProjects.length}
+                  totalAlertsCount={activeCtsAlerts.length}
+                />
+              }
               onLinkFinancePo={handleLinkFinancePoToProject}
               onOpenDetails={(p) => {
                 setSelectedProject(p);
@@ -3578,10 +3899,12 @@ export default function App() {
             : undefined
         }
         canEditPoVoProgress={
-          isMasterAdmin || isCtsOperationsDashboard || dashboardRole === 'finance-admin'
+          !isContractorScope &&
+          (isMasterAdmin || isCtsOperationsDashboard || dashboardRole === 'finance-admin')
         }
         onUpdateProjectPoVo={
-          isMasterAdmin || isCtsOperationsDashboard || dashboardRole === 'finance-admin'
+          !isContractorScope &&
+          (isMasterAdmin || isCtsOperationsDashboard || dashboardRole === 'finance-admin')
             ? handleUpdateFinancePo
             : undefined
         }
@@ -3599,9 +3922,13 @@ export default function App() {
         onReviewEot={
           isMasterAdmin || isCtsOperationsDashboard ? handleReviewEot : undefined
         }
+        onSubmitGreenbook={isContractorScope ? handleSubmitGreenbook : undefined}
+        defaultActorName={actorDisplayName}
         financePos={financePos}
         onLinkFinancePo={
-          !isCtsNetworkDashboard && (isMasterAdmin || isCtsProjectDashboard)
+          !isContractorScope &&
+          !isCtsNetworkDashboard &&
+          (isMasterAdmin || isCtsProjectDashboard)
             ? handleLinkFinancePoToProject
             : undefined
         }

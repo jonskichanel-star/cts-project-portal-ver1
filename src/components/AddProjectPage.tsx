@@ -89,6 +89,7 @@ interface AddProjectPageProps {
   projectTypes?: string[];
   contractors?: string[];
   financePos?: FinanceUploadedPo[];
+  initialFinancePoId?: string;
   defaultDivision?: DashboardDivision;
   canChooseDivision?: boolean;
   onAddProjectType?: (input: { name: string; prefix?: string; description?: string }) => { meta: { type: string } };
@@ -104,6 +105,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
   projectTypes = PROJECT_TYPES_LIST as unknown as string[],
   contractors = CONTRACTOR_CHOICES as unknown as string[],
   financePos = [],
+  initialFinancePoId,
   defaultDivision = 'cts-project',
   canChooseDivision = false,
   onAddProjectType,
@@ -412,9 +414,36 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
   useEffect(() => {
     if (editingProject) {
       populateFromProject(editingProject);
+    } else if (initialFinancePoId) {
+      const chosen = financePos.find((fp) => fp.id === initialFinancePoId);
+      if (chosen) {
+        setIsManualPoEntry(false);
+        setLinkedFinancePoId(chosen.id);
+        setPoNumber(chosen.poNumber);
+        setPoDate(chosen.poDate);
+        setPoValue(chosen.poTotalValue);
+        setPoRemarks(chosen.linkName || chosen.remarks || '');
+        setPoVendor(chosen.vendor);
+        if (chosen.siteName && chosen.siteName.trim()) {
+          setName(chosen.siteName.trim());
+        }
+        if (chosen.rfsDate && chosen.rfsDate.trim()) {
+          setCtsRfsDate(chosen.rfsDate.trim());
+        }
+        const cleanVendor = (chosen.vendor || '').trim().toLowerCase();
+        const matchedContractor =
+          contractors.find((c) => c.trim().toLowerCase() === cleanVendor) ||
+          contractors.find((c) => {
+            const nc = c.trim().toLowerCase();
+            return nc.length >= 3 && (cleanVendor.includes(nc) || nc.includes(cleanVendor));
+          });
+        if (matchedContractor) {
+          setContractor(matchedContractor);
+        }
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingProject]);
+  }, [editingProject, initialFinancePoId]);
 
   // Handler to auto-generate code
   const handleRegenerateCode = () => {
@@ -1448,18 +1477,18 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                   </div>
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">Lifecycle Status & Commercial Contract</h2>
-                    <p className="text-xs text-slate-500">8 Project Status lifecycle stages, contractor assignment & PO details</p>
+                    <p className="text-xs text-slate-500">Project Status lifecycle stages, contractor assignment &amp; PO details</p>
                   </div>
                 </div>
                 <span className="text-xs font-mono text-slate-400">Section 2 of 5</span>
               </div>
 
-              {/* 8 Project Status Choices */}
+              {/* Project Status Lifecycle Choices */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-blue-700">
                     <Activity className="w-4 h-4" />
-                    <span>Select Project Status (8 Lifecycle Stages) *</span>
+                    <span>Select Project Status (Lifecycle Stages) *</span>
                   </span>
                   <span className="text-[11px] text-slate-500 font-normal">
                     Current: <strong>{projectStatus}</strong>
@@ -1686,7 +1715,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                           {selectedFinancePo
                             ? `Auto-filled from Finance Upload (${selectedFinancePo.vendor})`
                             : availableFinancePos.length > 0
-                            ? `${availableFinancePos.length} Finance PO${availableFinancePos.length !== 1 ? 's' : ''} ready — auto-fills Project Name & Title, Date PO, PO Value & Link Name (fill RFS Date manually)`
+                            ? `${availableFinancePos.length} Finance PO${availableFinancePos.length !== 1 ? 's' : ''} ready — auto-fills Project Name & Title, Date PO, PO Value & Link Name`
                             : 'Upload New PO in Finance Card 1 to populate dropdown'}
                         </span>
                       </div>
@@ -1768,8 +1797,8 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                       )}
                     </div>
 
-                    {/* Commercial Fields: Date PO, PO Value (Auto-filled), RFS Date (Manual) & SOF Date */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {/* Commercial Fields: Date PO, PO Value (Auto-filled) & SOF Date */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div>
                         <label htmlFor="input-po-date" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1 flex items-center justify-between gap-1">
                           <span className="flex items-center gap-1">
@@ -1820,26 +1849,6 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                               : 'bg-slate-50 border-slate-200'
                           }`}
                         />
-                      </div>
-
-                      <div>
-                        <label htmlFor="input-commercial-rfs-date" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1 flex items-center justify-between gap-1">
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-blue-500" />
-                            <span>RFS Date</span>
-                          </span>
-                          <span className="text-[10px] font-medium text-slate-400 normal-case">Manual</span>
-                        </label>
-                        <input
-                          id="input-commercial-rfs-date"
-                          type="date"
-                          value={ctsRfsDate}
-                          onChange={(e) => setCtsRfsDate(e.target.value)}
-                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                        />
-                        <p className="text-[10px] text-slate-400 mt-1">
-                          Fill RFS Date manually (synced with CTS RFS Date)
-                        </p>
                       </div>
 
                       <div>

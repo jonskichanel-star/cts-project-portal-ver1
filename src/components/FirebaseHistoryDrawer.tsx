@@ -123,6 +123,16 @@ const ACTION_META: Record<
     badgeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200',
     icon: <FileText className="w-3.5 h-3.5 text-cyan-600" />
   },
+  GREENBOOK_SUBMITTED: {
+    label: 'Greenbook Submitted',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    icon: <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
+  },
+  GREENBOOK_UPDATED: {
+    label: 'Greenbook Flow',
+    badgeClass: 'bg-teal-50 text-teal-800 border-teal-200',
+    icon: <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" />
+  },
   CATALOG_UPDATED: {
     label: 'Catalog Updated',
     badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',

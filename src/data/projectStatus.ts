@@ -8,7 +8,8 @@ export const PROJECT_STATUS_OPTIONS: ProjectStatusChoice[] = [
   '5_Completed Splicing',
   '6_Integrated',
   '7_Handover to Operation',
-  '8_Project Closed'
+  '8_Project Closed',
+  '10_On Hold / KIV'
 ];
 
 export const CONTRACTOR_PROJECT_STATUS_OPTIONS: ProjectStatusChoice[] = [
@@ -84,6 +85,13 @@ export const PROJECT_STATUS_METAS: Record<ProjectStatusChoice, ProjectStatusMeta
     badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
     dotClass: 'bg-slate-500',
     description: 'Final invoice acknowledged, project lifecycle completed'
+  },
+  '10_On Hold / KIV': {
+    code: '10',
+    title: 'On Hold / KIV',
+    badgeClass: 'bg-rose-50 text-rose-800 border-rose-300',
+    dotClass: 'bg-rose-500',
+    description: 'Project temporarily paused or kept in view pending clearance or decision'
   }
 };
 

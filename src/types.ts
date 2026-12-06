@@ -60,7 +60,8 @@ export type ProjectStatusChoice =
   | '5_Completed Splicing'
   | '6_Integrated'
   | '7_Handover to Operation'
-  | '8_Project Closed';
+  | '8_Project Closed'
+  | '10_On Hold / KIV';
 
 export type DefaultProjectType =
   | 'Jendela'
@@ -258,6 +259,26 @@ export interface SiteWorkerEntry {
   sespNtsp: string;
 }
 
+export interface SavedContractorWorker extends SiteWorkerEntry {
+  contractor: string;
+  savedAt: string; // ISO string
+}
+
+export interface SiteSafetyDocument {
+  fileName: string;
+  fileSizeBytes?: number;
+  fileType?: string;
+  fileDataUrl?: string;
+  uploadedAt: string; // ISO string
+  uploadedBy: string;
+  expiryDate?: string; // YYYY-MM-DD
+}
+
+export interface ProjectSafetyDocuments {
+  ptw?: SiteSafetyDocument;
+  hirarc?: SiteSafetyDocument;
+}
+
 export interface ContractorCheckInOutLog {
   id: string;
   projectId: string;
@@ -273,7 +294,44 @@ export interface ContractorCheckInOutLog {
   ptwDocumentSizeBytes?: number;
   ptwDocumentType?: string;
   ptwDocumentDataUrl?: string;
+  hirarcDocumentName?: string;
   workersOnSite?: SiteWorkerEntry[];
+}
+
+export type GreenbookTargetType = 'BASE_PO' | 'VO_PO';
+
+export type GreenbookStatus =
+  | 'Submitted to CTS'
+  | 'Under CTS Verification'
+  | 'Approved & Forwarded to Finance'
+  | 'Returned to Contractor'
+  | 'Finance Received / Paid';
+
+export interface GreenbookSubmission {
+  id: string;
+  greenbookRefNo: string; // e.g., "GB-2026-001"
+  projectId: string;
+  contractor: string;
+  targetType: GreenbookTargetType;
+  poNumber: string; // Base PO number or VO PO number
+  voId?: string; // If linked to a specific VO PO entry
+  submittedTo: string; // CTS recipient / PIC / department name
+  submittedDate: string; // YYYY-MM-DD
+  submittedAt: string; // ISO string
+  submittedBy: string;
+  remarks?: string;
+  documentName?: string;
+  documentSizeBytes?: number;
+  documentType?: string;
+  documentDataUrl?: string; // Local/in-session preview blob (stripped before Firestore)
+  status: GreenbookStatus;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  ctsRemarks?: string;
+  forwardedToFinanceAt?: string;
+  financeReceivedBy?: string;
+  financeReceivedAt?: string;
+  financeRemarks?: string;
 }
 
 export interface TelecomProject {
@@ -294,6 +352,7 @@ export interface TelecomProject {
   originalCtsRfsDate?: string; // Original CTS RFS Date before EOT approval
   approvedEotRfsDate?: string; // Approved New RFS Date from EOT
   eotApplications?: EotApplication[]; // EOT (Extension of Time) submissions from contractor
+  greenbookSubmissions?: GreenbookSubmission[]; // Greenbook / Final Claim submissions per project / PO / VO
   poNumber?: string; // PO Number (e.g. "PO-2026-8812")
   poValue?: string; // Base PO Value (e.g. "RM 185,000")
   poDate?: string; // Date PO issued (YYYY-MM-DD)
@@ -316,6 +375,7 @@ export interface TelecomProject {
   milestones: Record<string, MilestoneProgress>;
   photos: SitePhoto[];
   handoverDocuments?: HandoverDocumentItem[];
+  safetyDocuments?: ProjectSafetyDocuments;
   recentUpdates: DailyUpdateLog[];
   checkInOutLogs?: ContractorCheckInOutLog[];
   coordinates?: { lat: number; lng: number };

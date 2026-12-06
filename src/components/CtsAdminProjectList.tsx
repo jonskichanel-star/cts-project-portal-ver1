@@ -40,6 +40,7 @@ interface CtsAdminProjectListProps {
   onOpenAddProject?: () => void;
   onOpenSlidePresentation?: () => void;
   onResetFilters: () => void;
+  filterBar?: React.ReactNode;
 }
 
 export const CtsAdminProjectList: React.FC<CtsAdminProjectListProps> = ({
@@ -53,7 +54,8 @@ export const CtsAdminProjectList: React.FC<CtsAdminProjectListProps> = ({
   onDeleteProject,
   onOpenDailyUpdate,
   onOpenSlidePresentation,
-  onResetFilters
+  onResetFilters,
+  filterBar
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(true);
   const [pendingDeleteProject, setPendingDeleteProject] = useState<TelecomProject | null>(null);
@@ -544,6 +546,9 @@ export const CtsAdminProjectList: React.FC<CtsAdminProjectListProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Unified Search & Filters Bar (rendered inside the same card) */}
+      {isExpanded && filterBar}
 
       {/* Solid Table Body with Sticky Header & Zebra Rows */}
       {isExpanded && (

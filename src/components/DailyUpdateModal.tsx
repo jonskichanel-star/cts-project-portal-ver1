@@ -88,6 +88,7 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
   onUpdateStageDeadline
 }) => {
   const [projectTypeFilter, setProjectTypeFilter] = useState<string>('ALL');
+  const [districtFilter, setDistrictFilter] = useState<string>('ALL');
   const [projectSearch, setProjectSearch] = useState<string>('');
   const [selectedProjectId, setSelectedProjectId] = useState<string>(
     defaultProject ? defaultProject.id : projects[0]?.id || ''
@@ -129,11 +130,22 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
     return getAllProjectTypes([...(projectTypes || []), ...extraTypes]);
   }, [projectTypes, projects]);
 
-  // Filter projects by Project Type and Search query
+  const districtOptions = useMemo(() => {
+    const set = new Set<string>();
+    projects.forEach((p) => {
+      if (p.region && p.region.trim()) set.add(p.region.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [projects]);
+
+  // Filter projects by Project Type, District, and Search query
   const filteredProjects = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
     return projects.filter((p) => {
       if (projectTypeFilter !== 'ALL' && (p.projectType || '') !== projectTypeFilter) {
+        return false;
+      }
+      if (districtFilter !== 'ALL' && (p.region || '').trim() !== districtFilter) {
         return false;
       }
       if (q) {
@@ -149,9 +161,9 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
       }
       return true;
     });
-  }, [projects, projectTypeFilter, projectSearch]);
+  }, [projects, projectTypeFilter, districtFilter, projectSearch]);
 
-  // Ensure selectedProjectId tracks search & type filter matches cleanly
+  // Ensure selectedProjectId tracks search, district & type filter matches cleanly
   useEffect(() => {
     if (!isOpen) return;
     if (filteredProjects.length > 0 && !filteredProjects.some((p) => p.id === selectedProjectId)) {
@@ -163,6 +175,7 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setProjectTypeFilter('ALL');
+    setDistrictFilter('ALL');
     setProjectSearch('');
     setModalSectionView('all');
     setShowOtherForm(false);
@@ -666,21 +679,36 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
         ) : (
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-5 flex-1 text-sm">
           
-          {/* Section 1: Filter by Project Type, Search & Select Telecom Project */}
+          {/* Section 1: Filter by Project Type, District, Search & Select Telecom Project */}
           <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/80 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <label htmlFor="input-search-daily-update-project" className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                 <Search className="w-3.5 h-3.5 text-blue-600" />
-                <span>Filter by Project Type, Search &amp; Select Project</span>
+                <span>Filter by Project Type, District, Search &amp; Select Project</span>
               </label>
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
-                Showing {filteredProjects.length} of {projects.length} site{projects.length !== 1 ? 's' : ''}
-              </span>
+              <div className="flex items-center gap-2">
+                {(projectTypeFilter !== 'ALL' || districtFilter !== 'ALL' || projectSearch.trim() !== '') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProjectTypeFilter('ALL');
+                      setDistrictFilter('ALL');
+                      setProjectSearch('');
+                    }}
+                    className="text-[11px] font-semibold px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                )}
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                  Showing {filteredProjects.length} of {projects.length} site{projects.length !== 1 ? 's' : ''}
+                </span>
+              </div>
             </div>
 
-            {/* Project Type Filter + Search Input */}
+            {/* Project Type Filter + District Filter + Search Input */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-              <div className="sm:col-span-4">
+              <div className="sm:col-span-3">
                 <label htmlFor="select-daily-update-project-type" className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                   Filter by Project Type
                 </label>
@@ -690,7 +718,7 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
                   onChange={(e) => setProjectTypeFilter(e.target.value)}
                   className="w-full bg-white border border-slate-300 rounded-lg py-2 px-2.5 text-xs font-bold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="ALL">All Project Types ({projects.length})</option>
+                  <option value="ALL">All Types ({projects.length})</option>
                   {projectTypeOptions.map((typeName) => {
                     const count = projects.filter((p) => (p.projectType || '') === typeName).length;
                     return (
@@ -702,7 +730,29 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
                 </select>
               </div>
 
-              <div className="sm:col-span-8">
+              <div className="sm:col-span-3">
+                <label htmlFor="select-daily-update-district" className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Filter by District
+                </label>
+                <select
+                  id="select-daily-update-district"
+                  value={districtFilter}
+                  onChange={(e) => setDistrictFilter(e.target.value)}
+                  className="w-full bg-white border border-slate-300 rounded-lg py-2 px-2.5 text-xs font-bold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="ALL">All Districts ({projects.length})</option>
+                  {districtOptions.map((districtName) => {
+                    const count = projects.filter((p) => (p.region || '').trim() === districtName).length;
+                    return (
+                      <option key={districtName} value={districtName}>
+                        {districtName} ({count})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div className="sm:col-span-6">
                 <label htmlFor="input-search-daily-update-project" className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                   Search Project for Daily Work &amp; Handover Report
                 </label>
@@ -713,7 +763,7 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
                     type="text"
                     value={projectSearch}
                     onChange={(e) => setProjectSearch(e.target.value)}
-                    placeholder="Search by project code (e.g. UM5G-KK-101), name, district, contractor, or type..."
+                    placeholder="Search code (e.g. UM5G-KK-101), name, district, or type..."
                     className="w-full pl-9 pr-8 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
                   />
                   {projectSearch && (
@@ -735,7 +785,7 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
               <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
                 {filteredProjects.length === 0 ? (
                   <div className="p-3 text-center text-xs text-slate-500">
-                    No telecom projects match "{projectSearch}". Try another code, Sabah district, or contractor.
+                    No telecom projects match "{projectSearch}". Try another code, Sabah district, or project type.
                   </div>
                 ) : (
                   filteredProjects.map((p) => {
@@ -782,23 +832,31 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
               </div>
             )}
 
-            {/* Active Project (+ Project Code in Contractor Portals) + Work Date + Project Status */}
+            {/* Active Project Dropdown (+ Project Code in Contractor Portals) + Work Date + Project Status */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
               {contractorMode ? (
                 <>
                   <div className="sm:col-span-4">
-                    <span className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Active Project
-                    </span>
-                    <div
-                      id="display-update-project-name"
-                      title={currentProject?.name || 'No matching sites'}
-                      className="w-full min-h-[34px] bg-slate-100/90 border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-900 font-bold flex items-center"
+                    <label htmlFor="select-update-project" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Active Project ({filteredProjects.length})
+                    </label>
+                    <select
+                      id="select-update-project"
+                      value={currentProject?.id || ''}
+                      onChange={(e) => setSelectedProjectId(e.target.value)}
+                      disabled={filteredProjects.length === 0}
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs text-slate-900 focus:ring-2 focus:ring-blue-500 font-semibold"
                     >
-                      <span className="truncate">
-                        {currentProject ? currentProject.name : 'No matching sites'}
-                      </span>
-                    </div>
+                      {filteredProjects.length === 0 ? (
+                        <option value="">No matching sites</option>
+                      ) : (
+                        filteredProjects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            [{p.code}] {p.name} ({p.region})
+                          </option>
+                        ))
+                      )}
+                    </select>
                   </div>
 
                   <div className="sm:col-span-2">
@@ -819,7 +877,7 @@ export const DailyUpdateModal: React.FC<DailyUpdateModalProps> = ({
               ) : (
                 <div className="sm:col-span-5">
                   <label htmlFor="select-update-project" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Active Project
+                    Active Project ({filteredProjects.length})
                   </label>
                   <select
                     id="select-update-project"

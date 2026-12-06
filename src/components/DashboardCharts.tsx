@@ -42,7 +42,8 @@ import {
   ShieldCheck,
   Award,
   Building2,
-  Tag
+  Tag,
+  PauseCircle
 } from 'lucide-react';
 
 interface DashboardChartsProps {
@@ -137,6 +138,15 @@ const PROGRESS_STATUS_CONFIG: ProgressStatusDisplayConfig[] = [
     iconBgClass: 'bg-slate-100 text-slate-700',
     icon: Award,
     description: 'FAC Sign-Off Closed'
+  },
+  {
+    key: '10_On Hold / KIV',
+    step: 10,
+    label: '10_On Hold / KIV',
+    badgeClass: 'bg-rose-100 text-rose-900 border border-rose-300',
+    iconBgClass: 'bg-rose-50 text-rose-700',
+    icon: PauseCircle,
+    description: 'Paused / Kept In View'
   }
 ];
 
@@ -174,7 +184,8 @@ const STATUS_CHOICE_COLORS: Record<string, string> = {
   '5_Completed Splicing': '#9333ea',   // purple
   '6_Integrated': '#0d9488',           // teal
   '7_Handover to Operation': '#059669',// emerald
-  '8_Project Closed': '#64748b'        // slate
+  '8_Project Closed': '#64748b',       // slate
+  '10_On Hold / KIV': '#e11d48'        // rose
 };
 
 // Helper to extract YYYY-MM from project CTS RFS date
@@ -316,7 +327,8 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
       '5_Completed Splicing': [],
       '6_Integrated': [],
       '7_Handover to Operation': [],
-      '8_Project Closed': []
+      '8_Project Closed': [],
+      '10_On Hold / KIV': []
     };
 
     progressStatusProjects.forEach((proj) => {
@@ -641,7 +653,8 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
         '5_Completed Splicing': 0,
         '6_Integrated': 0,
         '7_Handover to Operation': 0,
-        '8_Project Closed': 0
+        '8_Project Closed': 0,
+        '10_On Hold / KIV': 0
       };
 
       bucketProjects.forEach((p) => {
@@ -892,7 +905,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Distribution across 8 delivery progress stages: 1_Wayleave Application to 8_Project Closed
+                Distribution across delivery progress stages: 1_Wayleave Application to 8_Project Closed &amp; 10_On Hold / KIV
               </p>
             </div>
           </div>
@@ -1106,7 +1119,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {activeTab === 'cts-rfs' && seriesGrouping === 'rfs-vs-status'
-              ? 'Projects grouped by CTS RFS Date and stacked across the 8 delivery Progress Status stages'
+              ? 'Projects grouped by CTS RFS Date and stacked across all delivery Progress Status stages'
               : 'Monthly bar comparison of Actual Completion sites against CTS RFS dates'}
           </p>
         </div>

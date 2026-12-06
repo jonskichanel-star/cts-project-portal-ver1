@@ -5,7 +5,9 @@ import {
   StandardMilestoneStage,
   QueuedOfflineAction,
   WeatherOption,
-  SiteWorkerEntry
+  SiteWorkerEntry,
+  SavedContractorWorker,
+  SiteSafetyDocument
 } from '../types';
 import { MILESTONE_STAGES, getProjectMilestoneStages, evaluateRfsAlertForProject, evaluateProjectAlerts } from '../utils/alertEngine';
 import { CONTRACTOR_CHOICES, getContractorBadgeClass, getContractorTheme, addCustomContractor, isSameContractor } from '../data/contractors';
@@ -16,6 +18,8 @@ import { computeWorkMilestoneTotals, STAGE_SHORT_LABELS, STAGE_HEX_COLORS, getSt
 import { getEffectiveWayleave, getWayleaveStatusMeta } from '../utils/wayleaveUtils';
 import { getLatestEotApplication, getLatestApprovedEot } from '../utils/eotUtils';
 import { createPdfBlobUrl, formatPoDocSize } from '../utils/poUtils';
+import { loadSavedContractorWorkers, saveSavedContractorWorkers } from '../utils/storage';
+import { getContractorLogo, getContractorInitials } from '../utils/contractorLogos';
 import {
   ResponsiveContainer,
   BarChart,
@@ -61,7 +65,10 @@ import {
   ShieldCheck,
   Users,
   Trash2,
-  Download
+  Download,
+  Save,
+  Calendar,
+  FileText
 } from 'lucide-react';
 
 interface ContractorUpdateDashboardProps {
@@ -89,8 +96,13 @@ interface ContractorUpdateDashboardProps {
       ptwDocumentSizeBytes?: number;
       ptwDocumentType?: string;
       ptwDocumentDataUrl?: string;
+      hirarcDocumentName?: string;
       workersOnSite?: SiteWorkerEntry[];
     }
+  ) => void;
+  onUpdateSiteSafetyDocs?: (
+    projectId: string,
+    updates: { ptw?: SiteSafetyDocument; hirarc?: SiteSafetyDocument }
   ) => void;
   defaultActorName?: string;
   acknowledgedAlertIds?: Set<string>;
@@ -126,6 +138,7 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
   onOpenDetails,
   onOpenOfflineQueue,
   onLogCheckInOut,
+  onUpdateSiteSafetyDocs,
   defaultActorName,
   acknowledgedAlertIds,
   acknowledgedOverdueKeys,
@@ -154,46 +167,83 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
     sespNtsp: ''
   });
 
+  const getDefaultExpiryIso = (daysAhead: number): string => {
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    return d.toISOString().split('T')[0];
+  };
+
+  const todayDateIso = new Date().toISOString().split('T')[0];
+
+  const getSafetyDocStatus = (doc?: SiteSafetyDocument) => {
+    if (!doc || !doc.fileName) {
+      return { hasDoc: false, isExpired: false, isExpiringSoon: false, daysLeft: null as number | null };
+    }
+    if (!doc.expiryDate) {
+      return { hasDoc: true, isExpired: false, isExpiringSoon: false, daysLeft: null as number | null };
+    }
+    const expMs = new Date(`${doc.expiryDate}T00:00:00`).getTime();
+    const todayMs = new Date(`${todayDateIso}T00:00:00`).getTime();
+    if (Number.isNaN(expMs)) {
+      return { hasDoc: true, isExpired: false, isExpiringSoon: false, daysLeft: null as number | null };
+    }
+    const daysLeft = Math.ceil((expMs - todayMs) / 86400000);
+    return {
+      hasDoc: true,
+      isExpired: daysLeft < 0,
+      isExpiringSoon: daysLeft >= 0 && daysLeft <= 7,
+      daysLeft
+    };
+  };
+
   const ptwFileInputRef = useRef<HTMLInputElement>(null);
+  const hirarcFileInputRef = useRef<HTMLInputElement>(null);
   const [checkInSearch, setCheckInSearch] = useState<string>('');
+  const [checkInProjectTypeFilter, setCheckInProjectTypeFilter] = useState<string>('ALL');
+  const [checkInDistrictFilter, setCheckInDistrictFilter] = useState<string>('ALL');
   const [checkInProjectId, setCheckInProjectId] = useState<string>('');
   const [checkInTechnician, setCheckInTechnician] = useState<string>(defaultActorName || '');
   const [checkInWeather, setCheckInWeather] = useState<WeatherOption>('Sunny');
   const [checkInRemarks, setCheckInRemarks] = useState<string>('');
-  const [checkInPtwName, setCheckInPtwName] = useState<string>('');
-  const [checkInPtwSizeBytes, setCheckInPtwSizeBytes] = useState<number | undefined>(undefined);
-  const [checkInPtwType, setCheckInPtwType] = useState<string>('');
-  const [checkInPtwDataUrl, setCheckInPtwDataUrl] = useState<string>('');
-  const [checkInPtwError, setCheckInPtwError] = useState<string | null>(null);
+  const [ptwExpiryDraft, setPtwExpiryDraft] = useState<string>(() => getDefaultExpiryIso(30));
+  const [safetyDocError, setSafetyDocError] = useState<string | null>(null);
+  const [safetyDocFeedback, setSafetyDocFeedback] = useState<string | null>(null);
   const [checkInWorkers, setCheckInWorkers] = useState<SiteWorkerEntry[]>(() => [
     createBlankWorkerRow()
   ]);
+  const [savedWorkers, setSavedWorkers] = useState<SavedContractorWorker[]>(() =>
+    loadSavedContractorWorkers()
+  );
+  const [workerSaveFeedback, setWorkerSaveFeedback] = useState<string | null>(null);
+  const [showSavedWorkersList, setShowSavedWorkersList] = useState<boolean>(false);
   const [checkInFeedback, setCheckInFeedback] = useState<string | null>(null);
-  const [previewPtwDoc, setPreviewPtwDoc] = useState<{
+  const [previewSafetyDoc, setPreviewSafetyDoc] = useState<{
+    label: string;
     name: string;
     sizeBytes?: number;
     type?: string;
     dataUrl: string;
   } | null>(null);
-  const [ptwPreviewBlobUrl, setPtwPreviewBlobUrl] = useState<string | null>(null);
+  const [safetyPreviewBlobUrl, setSafetyPreviewBlobUrl] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
-      if (ptwPreviewBlobUrl) {
-        URL.revokeObjectURL(ptwPreviewBlobUrl);
+      if (safetyPreviewBlobUrl) {
+        URL.revokeObjectURL(safetyPreviewBlobUrl);
       }
     };
-  }, [ptwPreviewBlobUrl]);
+  }, [safetyPreviewBlobUrl]);
 
-  const handleOpenPtwPreview = (doc: {
+  const handleOpenSafetyDocPreview = (doc: {
+    label: string;
     name: string;
     sizeBytes?: number;
     type?: string;
     dataUrl: string;
   }) => {
-    if (ptwPreviewBlobUrl) {
-      URL.revokeObjectURL(ptwPreviewBlobUrl);
-      setPtwPreviewBlobUrl(null);
+    if (safetyPreviewBlobUrl) {
+      URL.revokeObjectURL(safetyPreviewBlobUrl);
+      setSafetyPreviewBlobUrl(null);
     }
     const isPdf =
       (doc.type || '').toLowerCase().includes('pdf') ||
@@ -201,65 +251,17 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
       doc.dataUrl.startsWith('data:application/pdf');
     if (isPdf) {
       const blobUrl = createPdfBlobUrl(doc.dataUrl);
-      setPtwPreviewBlobUrl(blobUrl);
+      setSafetyPreviewBlobUrl(blobUrl);
     }
-    setPreviewPtwDoc(doc);
+    setPreviewSafetyDoc(doc);
   };
 
-  const handleClosePtwPreview = () => {
-    if (ptwPreviewBlobUrl) {
-      URL.revokeObjectURL(ptwPreviewBlobUrl);
+  const handleCloseSafetyDocPreview = () => {
+    if (safetyPreviewBlobUrl) {
+      URL.revokeObjectURL(safetyPreviewBlobUrl);
     }
-    setPtwPreviewBlobUrl(null);
-    setPreviewPtwDoc(null);
-  };
-
-  const handlePtwFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setCheckInPtwError(null);
-    const maxBytes = 4 * 1024 * 1024; // 4 MB
-    if (file.size > maxBytes) {
-      setCheckInPtwError('PTW file must be 4 MB or smaller (PDF or image).');
-      e.target.value = '';
-      return;
-    }
-    const isPdfOrImage =
-      file.type === 'application/pdf' ||
-      file.type.startsWith('image/') ||
-      /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
-    if (!isPdfOrImage) {
-      setCheckInPtwError('Please upload a PDF or image file (JPG, PNG, WEBP) for Permit to Work (PTW).');
-      e.target.value = '';
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      if (!result) {
-        setCheckInPtwError('Could not read the selected PTW file.');
-        return;
-      }
-      setCheckInPtwName(file.name);
-      setCheckInPtwSizeBytes(file.size);
-      setCheckInPtwType(file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'));
-      setCheckInPtwDataUrl(result);
-    };
-    reader.onerror = () => {
-      setCheckInPtwError('Failed to read the selected PTW file.');
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleRemovePtwFile = () => {
-    setCheckInPtwName('');
-    setCheckInPtwSizeBytes(undefined);
-    setCheckInPtwType('');
-    setCheckInPtwDataUrl('');
-    setCheckInPtwError(null);
-    if (ptwFileInputRef.current) {
-      ptwFileInputRef.current.value = '';
-    }
+    setSafetyPreviewBlobUrl(null);
+    setPreviewSafetyDoc(null);
   };
 
   const handleAddWorkerRow = () => {
@@ -336,7 +338,33 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
 
   useEffect(() => {
     setCheckInSearch('');
+    setCheckInProjectTypeFilter('ALL');
+    setCheckInDistrictFilter('ALL');
   }, [lockedContractor, selectedContractor]);
+
+  const checkInProjectTypeOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    contractorScopedProjects.forEach((p) => {
+      if (p.projectType) {
+        counts.set(p.projectType, (counts.get(p.projectType) || 0) + 1);
+      }
+    });
+    return Array.from(counts.entries())
+      .map(([type, count]) => ({ type, count }))
+      .sort((a, b) => a.type.localeCompare(b.type));
+  }, [contractorScopedProjects]);
+
+  const checkInDistrictOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    contractorScopedProjects.forEach((p) => {
+      if (p.region) {
+        counts.set(p.region, (counts.get(p.region) || 0) + 1);
+      }
+    });
+    return Array.from(counts.entries())
+      .map(([district, count]) => ({ district, count }))
+      .sort((a, b) => a.district.localeCompare(b.district));
+  }, [contractorScopedProjects]);
 
   const filteredCheckInProjects = useMemo(() => {
     const tokens = checkInSearch
@@ -344,8 +372,14 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
       .toLowerCase()
       .split(/\s+/)
       .filter(Boolean);
-    if (tokens.length === 0) return contractorScopedProjects;
     return contractorScopedProjects.filter((p) => {
+      if (checkInProjectTypeFilter !== 'ALL' && p.projectType !== checkInProjectTypeFilter) {
+        return false;
+      }
+      if (checkInDistrictFilter !== 'ALL' && p.region !== checkInDistrictFilter) {
+        return false;
+      }
+      if (tokens.length === 0) return true;
       const searchable = [
         p.code,
         p.name,
@@ -360,7 +394,12 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
         .toLowerCase();
       return tokens.every((tok) => searchable.includes(tok));
     });
-  }, [contractorScopedProjects, checkInSearch]);
+  }, [
+    contractorScopedProjects,
+    checkInSearch,
+    checkInProjectTypeFilter,
+    checkInDistrictFilter
+  ]);
 
   useEffect(() => {
     if (filteredCheckInProjects.length === 0) {
@@ -382,6 +421,189 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
     [filteredCheckInProjects, checkInProjectId]
   );
 
+  const activeWorkerOrgScope =
+    (effectiveContractor && effectiveContractor !== 'ALL'
+      ? effectiveContractor
+      : activeCheckInProject?.contractor) || 'ALL';
+
+  const contractorSavedWorkers = useMemo(() => {
+    const filtered =
+      activeWorkerOrgScope === 'ALL'
+        ? savedWorkers
+        : savedWorkers.filter((w) => isSameContractor(w.contractor, activeWorkerOrgScope));
+    return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
+  }, [savedWorkers, activeWorkerOrgScope]);
+
+  const isWorkerSavedMatch = (worker: SiteWorkerEntry): boolean => {
+    const cleanName = worker.name.trim().toLowerCase();
+    if (!cleanName) return false;
+    return contractorSavedWorkers.some(
+      (sw) =>
+        sw.name.trim().toLowerCase() === cleanName &&
+        sw.cidb.trim().toLowerCase() === worker.cidb.trim().toLowerCase() &&
+        sw.wahSerialNumber.trim().toLowerCase() === worker.wahSerialNumber.trim().toLowerCase() &&
+        sw.sespNtsp.trim().toLowerCase() === worker.sespNtsp.trim().toLowerCase()
+    );
+  };
+
+  const handleSaveWorkerToDirectory = (worker: SiteWorkerEntry) => {
+    const cleanName = worker.name.trim();
+    if (!cleanName) {
+      setWorkerSaveFeedback('Please enter the Worker Name before saving.');
+      return;
+    }
+    const orgName =
+      (effectiveContractor && effectiveContractor !== 'ALL'
+        ? effectiveContractor
+        : activeCheckInProject?.contractor) || 'Contractor';
+    const normalizedName = cleanName.toLowerCase();
+    const existingIdx = savedWorkers.findIndex(
+      (sw) =>
+        isSameContractor(sw.contractor, orgName) &&
+        sw.name.trim().toLowerCase() === normalizedName
+    );
+    const record: SavedContractorWorker = {
+      id: existingIdx >= 0 ? savedWorkers[existingIdx].id : `swrk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      contractor: orgName,
+      name: cleanName,
+      cidb: worker.cidb.trim(),
+      wahSerialNumber: worker.wahSerialNumber.trim(),
+      sespNtsp: worker.sespNtsp.trim(),
+      savedAt: new Date().toISOString()
+    };
+    const nextList =
+      existingIdx >= 0
+        ? savedWorkers.map((item, idx) => (idx === existingIdx ? record : item))
+        : [...savedWorkers, record];
+    setSavedWorkers(nextList);
+    saveSavedContractorWorkers(nextList);
+    setWorkerSaveFeedback(
+      `Saved "${cleanName}" to ${orgName} saved workers dropdown.`
+    );
+  };
+
+  const handleSelectSavedWorker = (savedId: string) => {
+    if (!savedId) return;
+    const chosen = contractorSavedWorkers.find((w) => w.id === savedId);
+    if (!chosen) return;
+
+    setCheckInWorkers((prev) => {
+      // Avoid duplicate worker already in current Check-In list
+      const alreadyInList = prev.some(
+        (r) =>
+          r.name.trim().toLowerCase() === chosen.name.trim().toLowerCase() &&
+          r.cidb.trim().toLowerCase() === chosen.cidb.trim().toLowerCase()
+      );
+      if (alreadyInList) {
+        setWorkerSaveFeedback(`"${chosen.name}" is already listed in Workers on Site.`);
+        return prev;
+      }
+      const emptyRowIdx = prev.findIndex(
+        (r) =>
+          !r.name.trim() &&
+          !r.cidb.trim() &&
+          !r.wahSerialNumber.trim() &&
+          !r.sespNtsp.trim()
+      );
+      const populatedRow: SiteWorkerEntry = {
+        id: emptyRowIdx >= 0 ? prev[emptyRowIdx].id : `wrk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: chosen.name,
+        cidb: chosen.cidb,
+        wahSerialNumber: chosen.wahSerialNumber,
+        sespNtsp: chosen.sespNtsp
+      };
+      if (emptyRowIdx >= 0) {
+        return prev.map((r, idx) => (idx === emptyRowIdx ? populatedRow : r));
+      }
+      return [...prev, populatedRow];
+    });
+    setWorkerSaveFeedback(`Selected "${chosen.name}" from saved workers.`);
+  };
+
+  const handleDeleteSavedWorker = (savedId: string) => {
+    const nextList = savedWorkers.filter((w) => w.id !== savedId);
+    setSavedWorkers(nextList);
+    saveSavedContractorWorkers(nextList);
+  };
+
+  const handleSiteSafetyDocFileChange = (
+    docKind: 'ptw' | 'hirarc',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || !activeCheckInProject || !onUpdateSiteSafetyDocs) return;
+    setSafetyDocError(null);
+    setSafetyDocFeedback(null);
+
+    const maxBytes = 4 * 1024 * 1024; // 4 MB
+    if (file.size > maxBytes) {
+      setSafetyDocError(
+        `${docKind === 'ptw' ? 'PTW' : 'HIRARC'} file must be 4 MB or smaller (PDF or image).`
+      );
+      e.target.value = '';
+      return;
+    }
+    const isPdfOrImage =
+      file.type === 'application/pdf' ||
+      file.type.startsWith('image/') ||
+      /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
+    if (!isPdfOrImage) {
+      setSafetyDocError(
+        `Please upload a PDF or image file (JPG, PNG, WEBP) for ${docKind === 'ptw' ? 'Permit to Work (PTW)' : 'HIRARC'}.`
+      );
+      e.target.value = '';
+      return;
+    }
+
+    if (docKind === 'ptw' && !ptwExpiryDraft) {
+      setSafetyDocError('Please select the PTW Expiry Date before uploading.');
+      e.target.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) {
+        setSafetyDocError('Could not read the selected file.');
+        return;
+      }
+      const docPayload: SiteSafetyDocument = {
+        fileName: file.name,
+        fileSizeBytes: file.size,
+        fileType:
+          file.type ||
+          (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
+        fileDataUrl: result,
+        uploadedAt: new Date().toISOString(),
+        uploadedBy:
+          checkInTechnician.trim() ||
+          defaultActorName ||
+          activeCheckInProject.contractor,
+        expiryDate: docKind === 'ptw' ? ptwExpiryDraft || undefined : undefined
+      };
+      onUpdateSiteSafetyDocs(
+        activeCheckInProject.id,
+        docKind === 'ptw' ? { ptw: docPayload } : { hirarc: docPayload }
+      );
+      setSafetyDocFeedback(
+        docKind === 'ptw'
+          ? `Permit to Work (PTW) uploaded for ${activeCheckInProject.code}${docPayload.expiryDate ? ` (valid until ${docPayload.expiryDate})` : ''}. No daily re-upload needed until expired.`
+          : `HIRARC uploaded for ${activeCheckInProject.code}. Stored on file with no expiry date — no daily re-upload needed.`
+      );
+      e.target.value = '';
+    };
+    reader.onerror = () => {
+      setSafetyDocError('Failed to read the selected file.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const activeSitePtw = activeCheckInProject?.safetyDocuments?.ptw;
+  const activeSiteHirarc = activeCheckInProject?.safetyDocuments?.hirarc;
+  const activeSitePtwStatus = getSafetyDocStatus(activeSitePtw);
+  const hasActiveSiteHirarc = Boolean(activeSiteHirarc?.fileName);
+
   const handleSubmitCheckInOut = (action: 'check_in' | 'check_out') => {
     if (!activeCheckInProject || !onLogCheckInOut) return;
     const todayIso = new Date().toISOString().split('T')[0];
@@ -400,22 +622,28 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
       }))
       .filter((w) => w.name || w.cidb || w.wahSerialNumber || w.sespNtsp);
 
+    const validPtwForLog =
+      activeSitePtw && !activeSitePtwStatus.isExpired ? activeSitePtw : undefined;
+    const validHirarcForLog = hasActiveSiteHirarc ? activeSiteHirarc : undefined;
+
     onLogCheckInOut(activeCheckInProject.id, {
       action,
       date: todayIso,
       technician: resolvedTech,
       weatherCondition: checkInWeather,
       remarks: checkInRemarks.trim(),
-      ptwDocumentName: checkInPtwName || undefined,
-      ptwDocumentSizeBytes: checkInPtwSizeBytes,
-      ptwDocumentType: checkInPtwType || undefined,
-      ptwDocumentDataUrl: checkInPtwDataUrl || undefined,
+      ptwDocumentName: validPtwForLog?.fileName || undefined,
+      ptwDocumentSizeBytes: validPtwForLog?.fileSizeBytes,
+      ptwDocumentType: validPtwForLog?.fileType || undefined,
+      ptwDocumentDataUrl: validPtwForLog?.fileDataUrl || undefined,
+      hirarcDocumentName: validHirarcForLog?.fileName || undefined,
       workersOnSite: filledWorkers.length > 0 ? filledWorkers : undefined
     });
     const actionLabel = action === 'check_in' ? 'Checked In' : 'Checked Out';
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const extras: string[] = [];
-    if (checkInPtwName) extras.push(`PTW: ${checkInPtwName}`);
+    if (validPtwForLog?.fileName) extras.push(`Active PTW: ${validPtwForLog.fileName}`);
+    if (validHirarcForLog?.fileName) extras.push(`HIRARC: ${validHirarcForLog.fileName}`);
     if (filledWorkers.length > 0) {
       extras.push(`${filledWorkers.length} worker${filledWorkers.length === 1 ? '' : 's'} on site`);
     }
@@ -423,7 +651,6 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
       `${actionLabel} at ${activeCheckInProject.code} (${timeStr}, ${checkInWeather}${extras.length > 0 ? ` · ${extras.join(' · ')}` : ''}). Recorded in project Check-In & Check-Out logs.`
     );
     setCheckInRemarks('');
-    handleRemovePtwFile();
     setCheckInWorkers([createBlankWorkerRow()]);
   };
 
@@ -630,6 +857,10 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
 
   const activePortalTheme =
     effectiveContractor !== 'ALL' ? getContractorTheme(effectiveContractor) : null;
+  const activeContractorLogo =
+    effectiveContractor !== 'ALL' ? getContractorLogo(effectiveContractor) : undefined;
+  const activeContractorInitials =
+    effectiveContractor !== 'ALL' ? getContractorInitials(effectiveContractor) : 'CT';
 
   return (
     <div className="space-y-6">
@@ -642,14 +873,40 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
         } rounded-2xl p-5 text-white shadow-md border`}
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          {/* Left: Contractor Logo directly beside Contractor Name & Title */}
           <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white p-1.5 shadow-md border border-white/80 flex items-center justify-center shrink-0">
-              <img
-                src="/cts-logo.png"
-                alt="CTS Company Logo"
-                className="w-full h-full object-contain"
-              />
-            </div>
+            {effectiveContractor !== 'ALL' ? (
+              <div
+                className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden bg-white shadow-md ring-2 ${
+                  activePortalTheme ? activePortalTheme.loginRingClass : 'ring-white/80'
+                } flex items-center justify-center shrink-0`}
+                title={`${effectiveContractor} Logo`}
+              >
+                {activeContractorLogo ? (
+                  <img
+                    src={activeContractorLogo.src}
+                    alt={`${effectiveContractor} Logo`}
+                    referrerPolicy="no-referrer"
+                    className={activeContractorLogo.imgClass}
+                  />
+                ) : (
+                  <span
+                    className="w-full h-full flex items-center justify-center text-lg sm:text-xl font-black tracking-tight"
+                    style={{
+                      backgroundColor: activePortalTheme?.hexSoft || '#f8fafc',
+                      color: activePortalTheme?.hexDark || '#0f172a'
+                    }}
+                  >
+                    {activeContractorInitials}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white/15 border border-white/30 shadow-md flex items-center justify-center shrink-0">
+                <HardHat className="w-7 h-7 text-white" />
+              </div>
+            )}
+
             <div className="space-y-1.5 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white/20 text-white border border-white/25">
@@ -682,28 +939,42 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-            {offlineQueue.length > 0 && (
+          {/* Right: Actions + CTS Company Logo */}
+          <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0 flex-wrap">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {offlineQueue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onOpenOfflineQueue}
+                  className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-bold text-white transition-colors"
+                >
+                  {offlineQueue.length} Queued Update{offlineQueue.length !== 1 ? 's' : ''}
+                </button>
+              )}
               <button
+                id="btn-contractor-quick-update"
                 type="button"
-                onClick={onOpenOfflineQueue}
-                className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-bold text-white transition-colors"
+                onClick={() => visibleProjects[0] && onOpenDailyUpdate(visibleProjects[0])}
+                disabled={visibleProjects.length === 0}
+                className={`px-4 py-2.5 rounded-xl bg-white disabled:opacity-50 text-xs font-extrabold shadow-sm transition-colors flex items-center gap-1.5 ${
+                  activePortalTheme ? activePortalTheme.bannerActionClass : 'text-amber-800 hover:bg-amber-50'
+                }`}
               >
-                {offlineQueue.length} Queued Update{offlineQueue.length !== 1 ? 's' : ''}
+                <PlusCircle className={`w-4 h-4 ${activePortalTheme ? activePortalTheme.iconClass : 'text-amber-600'}`} />
+                <span>Log Site Daily Update</span>
               </button>
-            )}
-            <button
-              id="btn-contractor-quick-update"
-              type="button"
-              onClick={() => visibleProjects[0] && onOpenDailyUpdate(visibleProjects[0])}
-              disabled={visibleProjects.length === 0}
-              className={`px-4 py-2.5 rounded-xl bg-white disabled:opacity-50 text-xs font-extrabold shadow-sm transition-colors flex items-center gap-1.5 ${
-                activePortalTheme ? activePortalTheme.bannerActionClass : 'text-amber-800 hover:bg-amber-50'
-              }`}
+            </div>
+
+            <div
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white p-1.5 shadow-md border border-white/80 flex items-center justify-center shrink-0"
+              title="CTS Company Logo"
             >
-              <PlusCircle className={`w-4 h-4 ${activePortalTheme ? activePortalTheme.iconClass : 'text-amber-600'}`} />
-              <span>Log Site Daily Update</span>
-            </button>
+              <img
+                src="/cts-logo.png"
+                alt="CTS Company Logo"
+                className="w-full h-full object-contain"
+              />
+            </div>
           </div>
         </div>
 
@@ -1380,7 +1651,7 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
         )}
       </div>
 
-      {/* 1B. CONTRACTOR SITE CHECK-IN & CHECK-OUT SECTION */}
+      {/* 1A. CONTRACTOR SITE CHECK-IN & CHECK-OUT SECTION */}
       {onLogCheckInOut && (
         <div
           id="contractor-checkinout-section"
@@ -1443,8 +1714,8 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
             </p>
           ) : (
             <div className="space-y-3.5">
-              {/* Project Search Engine for Check-In / Check-Out */}
-              <div className="space-y-2">
+              {/* Project Search Engine + Project Type & District Filters for Check-In / Check-Out */}
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label
                     htmlFor="input-checkinout-project-search"
@@ -1453,53 +1724,128 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                     <Search className="w-3.5 h-3.5 text-teal-600" />
                     <span>Find Project for Check-In / Check-Out</span>
                   </label>
-                  <span className="text-[11px] font-semibold text-slate-500">
-                    Showing{' '}
-                    <strong className="text-slate-800">{filteredCheckInProjects.length}</strong> of{' '}
-                    {contractorScopedProjects.length} site
-                    {contractorScopedProjects.length === 1 ? '' : 's'}
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    {(checkInSearch.trim() !== '' ||
+                      checkInProjectTypeFilter !== 'ALL' ||
+                      checkInDistrictFilter !== 'ALL') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCheckInSearch('');
+                          setCheckInProjectTypeFilter('ALL');
+                          setCheckInDistrictFilter('ALL');
+                          setCheckInFeedback(null);
+                        }}
+                        className="text-[11px] font-bold text-teal-700 hover:text-teal-900 underline cursor-pointer"
+                      >
+                        Reset filters
+                      </button>
+                    )}
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Showing{' '}
+                      <strong className="text-slate-800">{filteredCheckInProjects.length}</strong> of{' '}
+                      {contractorScopedProjects.length} site
+                      {contractorScopedProjects.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="input-checkinout-project-search"
-                    type="text"
-                    value={checkInSearch}
-                    onChange={(e) => {
-                      setCheckInSearch(e.target.value);
-                      setCheckInFeedback(null);
-                    }}
-                    placeholder="Search project by code, name, Sabah district, type, address, or engineer..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-9 pr-9 py-2 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500 focus:bg-white transition-colors"
-                  />
-                  {checkInSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setCheckInSearch('')}
-                      aria-label="Clear project search"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  {/* Text Search */}
+                  <div className="relative sm:col-span-6">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="input-checkinout-project-search"
+                      type="text"
+                      value={checkInSearch}
+                      onChange={(e) => {
+                        setCheckInSearch(e.target.value);
+                        setCheckInFeedback(null);
+                      }}
+                      placeholder="Search project by code, name, address, or engineer..."
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-9 pr-9 py-2 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500 focus:bg-white transition-colors"
+                    />
+                    {checkInSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setCheckInSearch('')}
+                        aria-label="Clear project search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Project Type Filter */}
+                  <div className="relative sm:col-span-3">
+                    <Layers className="w-3.5 h-3.5 text-teal-600 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      id="select-checkinout-project-type"
+                      aria-label="Filter Check-In / Check-Out by Project Type"
+                      value={checkInProjectTypeFilter}
+                      onChange={(e) => {
+                        setCheckInProjectTypeFilter(e.target.value);
+                        setCheckInFeedback(null);
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-2.5 py-2 text-xs font-semibold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-teal-500 focus:bg-white transition-colors"
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                      <option value="ALL">
+                        All Project Types ({contractorScopedProjects.length})
+                      </option>
+                      {checkInProjectTypeOptions.map(({ type, count }) => (
+                        <option key={type} value={type}>
+                          {type} ({count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Sabah District Filter */}
+                  <div className="relative sm:col-span-3">
+                    <MapPin className="w-3.5 h-3.5 text-teal-600 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      id="select-checkinout-district"
+                      aria-label="Filter Check-In / Check-Out by District"
+                      value={checkInDistrictFilter}
+                      onChange={(e) => {
+                        setCheckInDistrictFilter(e.target.value);
+                        setCheckInFeedback(null);
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-2.5 py-2 text-xs font-semibold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-teal-500 focus:bg-white transition-colors"
+                    >
+                      <option value="ALL">
+                        All Districts ({contractorScopedProjects.length})
+                      </option>
+                      {checkInDistrictOptions.map(({ district, count }) => (
+                        <option key={district} value={district}>
+                          {district} ({count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                {/* Instant Quick-Pick Search Results */}
-                {checkInSearch.trim() !== '' && (
+                {/* Instant Quick-Pick Search / Filter Results */}
+                {(checkInSearch.trim() !== '' ||
+                  checkInProjectTypeFilter !== 'ALL' ||
+                  checkInDistrictFilter !== 'ALL') && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50/80 overflow-hidden">
                     {filteredCheckInProjects.length === 0 ? (
                       <div className="px-3 py-2.5 flex items-center justify-between gap-2 text-xs text-slate-500">
                         <span>
-                          No projects match &ldquo;{checkInSearch.trim()}&rdquo;.
+                          No projects match the current search / filter criteria.
                         </span>
                         <button
                           type="button"
-                          onClick={() => setCheckInSearch('')}
+                          onClick={() => {
+                            setCheckInSearch('');
+                            setCheckInProjectTypeFilter('ALL');
+                            setCheckInDistrictFilter('ALL');
+                          }}
                           className="text-teal-700 hover:text-teal-800 font-bold underline cursor-pointer shrink-0"
                         >
-                          Clear search
+                          Reset filters
                         </button>
                       </div>
                     ) : (
@@ -1669,118 +2015,422 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                 </div>
               </div>
 
-              {/* Permit to Work (PTW) Upload Strip */}
-              <div className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200/90 space-y-2">
+              {/* One-Time Site Safety Documents: Permit to Work (PTW) & HIRARC */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200/90 space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
                     <div>
                       <span className="block text-[11px] font-bold uppercase tracking-wider text-emerald-950">
-                        Permit to Work (PTW)
+                        Site Permit to Work (PTW) &amp; HIRARC — {activeCheckInProject?.code || 'Site'}
                       </span>
                       <span className="block text-[11px] text-emerald-800/80">
-                        Upload approved PTW document (PDF or photo, max 4 MB) before Check-In / Check-Out.
+                        Upload PTW once per project (re-upload only when expired) and upload HIRARC once (no expiry date).
                       </span>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      ref={ptwFileInputRef}
-                      id="input-checkinout-ptw-file"
-                      type="file"
-                      accept=".pdf,image/*"
-                      onChange={handlePtwFileChange}
-                      className="hidden"
-                    />
-                    <button
-                      id="btn-upload-checkinout-ptw"
-                      type="button"
-                      onClick={() => ptwFileInputRef.current?.click()}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{checkInPtwName ? 'Replace PTW' : 'Upload Permit to Work (PTW)'}</span>
-                    </button>
                   </div>
                 </div>
 
-                {checkInPtwError && (
+                {safetyDocError && (
                   <div className="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
-                    {checkInPtwError}
+                    {safetyDocError}
                   </div>
                 )}
 
-                {checkInPtwName && (
-                  <div className="px-3 py-2 rounded-lg bg-white border border-emerald-200 flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span className="text-xs font-bold text-slate-900 truncate">
-                        {checkInPtwName}
-                      </span>
-                      {checkInPtwSizeBytes ? (
-                        <span className="text-[11px] font-mono text-slate-500 shrink-0">
-                          ({formatPoDocSize(checkInPtwSizeBytes)})
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {checkInPtwDataUrl && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleOpenPtwPreview({
-                              name: checkInPtwName,
-                              sizeBytes: checkInPtwSizeBytes,
-                              type: checkInPtwType,
-                              dataUrl: checkInPtwDataUrl
-                            })
-                          }
-                          className="px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Eye className="w-3 h-3" />
-                          <span>Preview</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleRemovePtwFile}
-                        className="px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Remove</span>
-                      </button>
-                    </div>
+                {safetyDocFeedback && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-emerald-100/70 border border-emerald-300 text-emerald-900 text-[11px] font-semibold flex items-center justify-between gap-2">
+                    <span>{safetyDocFeedback}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSafetyDocFeedback(null)}
+                      className="text-emerald-700 hover:text-emerald-950 p-0.5 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {/* Card 1: Permit to Work (PTW) */}
+                  <div
+                    className={`p-3 rounded-xl border bg-white space-y-2.5 ${
+                      activeSitePtwStatus.isExpired
+                        ? 'border-rose-300 ring-1 ring-rose-200'
+                        : activeSitePtwStatus.hasDoc
+                        ? 'border-emerald-300'
+                        : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Permit to Work (PTW)</span>
+                      </span>
+                      {activeSitePtwStatus.hasDoc ? (
+                        activeSitePtwStatus.isExpired ? (
+                          <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-extrabold">
+                            EXPIRED · Re-upload Required
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-extrabold">
+                            Active · Uploaded Once
+                          </span>
+                        )
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                          Not Uploaded Yet
+                        </span>
+                      )}
+                    </div>
+
+                    {activeSitePtwStatus.hasDoc && activeSitePtw && (
+                      <div
+                        className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 flex-wrap ${
+                          activeSitePtwStatus.isExpired
+                            ? 'bg-rose-50/70 border-rose-200'
+                            : 'bg-emerald-50/60 border-emerald-200'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {activeSitePtw.fileName}
+                          </div>
+                          <div className="text-[10.5px] font-mono text-slate-600 mt-0.5">
+                            {activeSitePtw.expiryDate ? (
+                              <span
+                                className={
+                                  activeSitePtwStatus.isExpired
+                                    ? 'text-rose-700 font-bold'
+                                    : activeSitePtwStatus.isExpiringSoon
+                                    ? 'text-amber-700 font-bold'
+                                    : 'text-emerald-700 font-semibold'
+                                }
+                              >
+                                {activeSitePtwStatus.isExpired
+                                  ? `Expired on ${activeSitePtw.expiryDate}`
+                                  : `Valid until ${activeSitePtw.expiryDate}${
+                                      activeSitePtwStatus.daysLeft !== null
+                                        ? ` (${activeSitePtwStatus.daysLeft}d left)`
+                                        : ''
+                                    }`}
+                              </span>
+                            ) : (
+                              <span className="text-emerald-700 font-semibold">Active on file</span>
+                            )}
+                            {activeSitePtw.fileSizeBytes
+                              ? ` · ${formatPoDocSize(activeSitePtw.fileSizeBytes)}`
+                              : ''}
+                          </div>
+                        </div>
+                        {activeSitePtw.fileDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenSafetyDocPreview({
+                                label: 'Permit to Work (PTW)',
+                                name: activeSitePtw.fileName,
+                                sizeBytes: activeSitePtw.fileSizeBytes,
+                                type: activeSitePtw.fileType,
+                                dataUrl: activeSitePtw.fileDataUrl!
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-md bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>View PTW</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Show Upload PTW ONLY when missing or expired */}
+                    {(!activeSitePtwStatus.hasDoc || activeSitePtwStatus.isExpired) ? (
+                      <div className="flex flex-col sm:flex-row sm:items-end gap-2 pt-0.5">
+                        <div className="flex-1">
+                          <label
+                            htmlFor="input-ptw-expiry-date"
+                            className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
+                          >
+                            PTW Valid Until (Expiry Date)
+                          </label>
+                          <div className="relative">
+                            <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              id="input-ptw-expiry-date"
+                              type="date"
+                              value={ptwExpiryDraft}
+                              onChange={(e) => setPtwExpiryDraft(e.target.value)}
+                              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono font-semibold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <input
+                            ref={ptwFileInputRef}
+                            id="input-checkinout-ptw-file"
+                            type="file"
+                            accept=".pdf,image/*"
+                            onChange={(e) => handleSiteSafetyDocFileChange('ptw', e)}
+                            className="hidden"
+                          />
+                          <button
+                            id="btn-upload-checkinout-ptw"
+                            type="button"
+                            disabled={!activeCheckInProject}
+                            onClick={() => ptwFileInputRef.current?.click()}
+                            className={`w-full sm:w-auto px-3 py-1.5 rounded-lg text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 ${
+                              activeSitePtwStatus.isExpired
+                                ? 'bg-rose-600 hover:bg-rose-700'
+                                : 'bg-emerald-600 hover:bg-emerald-700'
+                            }`}
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>
+                              {activeSitePtwStatus.isExpired ? 'Upload New PTW' : 'Upload PTW'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-emerald-800/80 font-medium">
+                        Active PTW will be attached automatically on daily Check-In / Check-Out. Re-upload will unlock automatically once expired.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Card 2: HIRARC (No Expiry Date) */}
+                  <div
+                    className={`p-3 rounded-xl border bg-white space-y-2.5 ${
+                      hasActiveSiteHirarc ? 'border-teal-300' : 'border-slate-200'
+                    }`}
+                  >
+                    <input
+                      ref={hirarcFileInputRef}
+                      id="input-checkinout-hirarc-file"
+                      type="file"
+                      accept=".pdf,image/*"
+                      onChange={(e) => handleSiteSafetyDocFileChange('hirarc', e)}
+                      className="hidden"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                        <FileText className="w-3.5 h-3.5 text-teal-600" />
+                        <span>HIRARC Document</span>
+                      </span>
+                      {hasActiveSiteHirarc ? (
+                        <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-300 text-[10px] font-extrabold">
+                          Active · No Expiry
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                          Not Uploaded Yet
+                        </span>
+                      )}
+                    </div>
+
+                    {hasActiveSiteHirarc && activeSiteHirarc && (
+                      <div className="p-2.5 rounded-lg border bg-teal-50/60 border-teal-200 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {activeSiteHirarc.fileName}
+                          </div>
+                          <div className="text-[10.5px] font-mono text-slate-600 mt-0.5">
+                            <span className="text-teal-700 font-semibold">
+                              No expiry date · Uploaded once
+                            </span>
+                            {activeSiteHirarc.fileSizeBytes
+                              ? ` · ${formatPoDocSize(activeSiteHirarc.fileSizeBytes)}`
+                              : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {activeSiteHirarc.fileDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenSafetyDocPreview({
+                                  label: 'HIRARC Document',
+                                  name: activeSiteHirarc.fileName,
+                                  sizeBytes: activeSiteHirarc.fileSizeBytes,
+                                  type: activeSiteHirarc.fileType,
+                                  dataUrl: activeSiteHirarc.fileDataUrl!
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-md bg-white hover:bg-teal-50 text-teal-800 border border-teal-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>View HIRARC</span>
+                            </button>
+                          )}
+                          <button
+                            id="btn-replace-checkinout-hirarc"
+                            type="button"
+                            disabled={!activeCheckInProject}
+                            onClick={() => hirarcFileInputRef.current?.click()}
+                            className="px-2 py-1 rounded-md bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title="Replace HIRARC file"
+                          >
+                            <Upload className="w-3 h-3" />
+                            <span>Replace</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Show primary Upload HIRARC button when missing (no expiry date required) */}
+                    {!hasActiveSiteHirarc ? (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-0.5">
+                        <span className="text-[11px] text-slate-500">
+                          Upload once per site (PDF or image, max 4 MB · No expiry date).
+                        </span>
+                        <button
+                          id="btn-upload-checkinout-hirarc"
+                          type="button"
+                          disabled={!activeCheckInProject}
+                          onClick={() => hirarcFileInputRef.current?.click()}
+                          className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Upload HIRARC</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-teal-800/80 font-medium">
+                        Active HIRARC is stored on this site with no expiry date. No daily re-upload required.
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
 
-              {/* Workers on Site Table (Worker Name, CIDB, WAH Serial Number, SESP / NTSP) */}
+              {/* Workers on Site Table (Worker Name, CIDB, WAH Serial Number, SESP / NTSP + Save & Saved Dropdown) */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
-                <div className="px-3 py-2 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
+                <div className="px-3 py-2.5 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-2">
                     <Users className="w-4 h-4 text-teal-700 shrink-0" />
                     <div>
                       <span className="text-[11px] font-bold uppercase tracking-wider text-slate-800">
-                        Workers on Site ({checkInWorkers.filter((w) => w.name.trim() || w.cidb.trim() || w.wahSerialNumber.trim() || w.sespNtsp.trim()).length} filled)
+                        Workers on Site (
+                        {
+                          checkInWorkers.filter(
+                            (w) =>
+                              w.name.trim() ||
+                              w.cidb.trim() ||
+                              w.wahSerialNumber.trim() ||
+                              w.sespNtsp.trim()
+                          ).length
+                        }{' '}
+                        filled)
                       </span>
-                      <span className="text-[11px] text-slate-500 ml-2 hidden sm:inline">
-                        Record all personnel working on site with CIDB, WAH Serial Number &amp; SESP/NTSP.
+                      <span className="text-[11px] text-slate-500 ml-2 hidden md:inline">
+                        Save workers once and pick from the Saved Workers dropdown for daily Check-In / Check-Out.
                       </span>
                     </div>
                   </div>
-                  <button
-                    id="btn-add-checkin-worker"
-                    type="button"
-                    onClick={handleAddWorkerRow}
-                    className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Worker</span>
-                  </button>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* Select Saved Worker Dropdown */}
+                    <select
+                      id="select-saved-contractor-worker"
+                      value=""
+                      onChange={(e) => handleSelectSavedWorker(e.target.value)}
+                      className="bg-white border border-teal-300 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-teal-500 max-w-[270px] cursor-pointer"
+                    >
+                      <option value="">
+                        {contractorSavedWorkers.length > 0
+                          ? `Select Saved Worker (${contractorSavedWorkers.length} saved)...`
+                          : 'No Saved Workers yet (Save a worker below)'}
+                      </option>
+                      {contractorSavedWorkers.map((sw) => (
+                        <option key={sw.id} value={sw.id}>
+                          {sw.name}
+                          {sw.cidb ? ` · CIDB: ${sw.cidb}` : ''}
+                          {sw.wahSerialNumber ? ` · WAH: ${sw.wahSerialNumber}` : ''}
+                          {sw.sespNtsp ? ` · SESP/NTSP: ${sw.sespNtsp}` : ''}
+                        </option>
+                      ))}
+                    </select>
+
+                    {contractorSavedWorkers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowSavedWorkersList((prev) => !prev)}
+                        className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>Saved ({contractorSavedWorkers.length})</span>
+                        {showSavedWorkersList ? (
+                          <ChevronUp className="w-3 h-3" />
+                        ) : (
+                          <ChevronDown className="w-3 h-3" />
+                        )}
+                      </button>
+                    )}
+
+                    <button
+                      id="btn-add-checkin-worker"
+                      type="button"
+                      onClick={handleAddWorkerRow}
+                      className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Worker</span>
+                    </button>
+                  </div>
                 </div>
 
+                {workerSaveFeedback && (
+                  <div className="px-3 py-1.5 bg-teal-50 border-b border-teal-200 text-teal-900 text-[11px] font-semibold flex items-center justify-between gap-2">
+                    <span>{workerSaveFeedback}</span>
+                    <button
+                      type="button"
+                      onClick={() => setWorkerSaveFeedback(null)}
+                      className="text-teal-700 hover:text-teal-950 p-0.5 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {showSavedWorkersList && contractorSavedWorkers.length > 0 && (
+                  <div className="px-3 py-2 bg-teal-50/50 border-b border-teal-200 space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-teal-900 block">
+                      Saved Workers Directory ({contractorSavedWorkers.length}) — Click a worker to add or × to remove
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {contractorSavedWorkers.map((sw) => (
+                        <div
+                          key={sw.id}
+                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border border-teal-200 text-[11px]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelectSavedWorker(sw.id)}
+                            className="font-bold text-slate-800 hover:text-teal-700 cursor-pointer"
+                            title="Add worker to table"
+                          >
+                            {sw.name}
+                            {sw.cidb ? (
+                              <span className="font-mono text-[10px] text-slate-500 ml-1">
+                                ({sw.cidb})
+                              </span>
+                            ) : null}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSavedWorker(sw.id)}
+                            className="text-slate-400 hover:text-rose-600 p-0.5 cursor-pointer"
+                            title="Delete from saved workers"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[680px]">
+                  <table className="w-full text-left border-collapse min-w-[740px]">
                     <thead>
                       <tr className="bg-white border-b border-slate-200 text-[10.5px] font-bold uppercase tracking-wider text-slate-600">
                         <th className="px-2.5 py-2 w-10 text-center">#</th>
@@ -1788,71 +2438,105 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                         <th className="px-2.5 py-2">CIDB</th>
                         <th className="px-2.5 py-2">WAH Serial Number</th>
                         <th className="px-2.5 py-2">SESP / NTSP</th>
-                        <th className="px-2.5 py-2 w-14 text-center">Remove</th>
+                        <th className="px-2.5 py-2 w-32 text-center">Save / Remove</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200/80 bg-white">
-                      {checkInWorkers.map((worker, idx) => (
-                        <tr key={worker.id} className="hover:bg-slate-50/70">
-                          <td className="px-2.5 py-1.5 text-center text-[11px] font-mono font-bold text-slate-400">
-                            {idx + 1}
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              value={worker.name}
-                              onChange={(e) =>
-                                handleUpdateWorkerField(worker.id, 'name', e.target.value)
-                              }
-                              placeholder="Full worker name"
-                              className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              value={worker.cidb}
-                              onChange={(e) =>
-                                handleUpdateWorkerField(worker.id, 'cidb', e.target.value)
-                              }
-                              placeholder="e.g. CIDB Green Card No."
-                              className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              value={worker.wahSerialNumber}
-                              onChange={(e) =>
-                                handleUpdateWorkerField(worker.id, 'wahSerialNumber', e.target.value)
-                              }
-                              placeholder="e.g. WAH-2025-XXXX"
-                              className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              value={worker.sespNtsp}
-                              onChange={(e) =>
-                                handleUpdateWorkerField(worker.id, 'sespNtsp', e.target.value)
-                              }
-                              placeholder="e.g. SESP / NTSP No."
-                              className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveWorkerRow(worker.id)}
-                              title={checkInWorkers.length > 1 ? 'Remove worker row' : 'Clear row'}
-                              className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                      {checkInWorkers.map((worker, idx) => {
+                        const alreadySaved = isWorkerSavedMatch(worker);
+                        return (
+                          <tr key={worker.id} className="hover:bg-slate-50/70">
+                            <td className="px-2.5 py-1.5 text-center text-[11px] font-mono font-bold text-slate-400">
+                              {idx + 1}
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="text"
+                                value={worker.name}
+                                onChange={(e) =>
+                                  handleUpdateWorkerField(worker.id, 'name', e.target.value)
+                                }
+                                placeholder="Full worker name"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="text"
+                                value={worker.cidb}
+                                onChange={(e) =>
+                                  handleUpdateWorkerField(worker.id, 'cidb', e.target.value)
+                                }
+                                placeholder="e.g. CIDB Green Card No."
+                                className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="text"
+                                value={worker.wahSerialNumber}
+                                onChange={(e) =>
+                                  handleUpdateWorkerField(
+                                    worker.id,
+                                    'wahSerialNumber',
+                                    e.target.value
+                                  )
+                                }
+                                placeholder="e.g. WAH-2025-XXXX"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="text"
+                                value={worker.sespNtsp}
+                                onChange={(e) =>
+                                  handleUpdateWorkerField(worker.id, 'sespNtsp', e.target.value)
+                                }
+                                placeholder="e.g. SESP / NTSP No."
+                                className="w-full bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5 text-center">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveWorkerToDirectory(worker)}
+                                  disabled={!worker.name.trim()}
+                                  title="Save worker to dropdown list for future Check-In / Check-Out"
+                                  className={`px-2 py-1 rounded-md text-[10.5px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40 ${
+                                    alreadySaved
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-blue-600 hover:bg-blue-700 text-white'
+                                  }`}
+                                >
+                                  {alreadySaved ? (
+                                    <>
+                                      <Check className="w-3 h-3" />
+                                      <span>Saved</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Save className="w-3 h-3" />
+                                      <span>Save</span>
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveWorkerRow(worker.id)}
+                                  title={
+                                    checkInWorkers.length > 1 ? 'Remove worker row' : 'Clear row'
+                                  }
+                                  className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1966,7 +2650,8 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                               <button
                                 type="button"
                                 onClick={() =>
-                                  handleOpenPtwPreview({
+                                  handleOpenSafetyDocPreview({
+                                    label: 'Permit to Work (PTW)',
                                     name: log.ptwDocumentName || 'Permit-to-Work',
                                     sizeBytes: log.ptwDocumentSizeBytes,
                                     type: log.ptwDocumentType,
@@ -1978,6 +2663,14 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                                 View
                               </button>
                             )}
+                          </div>
+                        )}
+                        {log.hirarcDocumentName && (
+                          <div className="flex items-center justify-between gap-1.5 px-2 py-1 rounded bg-teal-50 border border-teal-200 text-[10px]">
+                            <span className="inline-flex items-center gap-1 font-bold text-teal-800 truncate">
+                              <FileText className="w-3 h-3 shrink-0" />
+                              <span className="truncate">HIRARC: {log.hirarcDocumentName}</span>
+                            </span>
                           </div>
                         )}
                         {log.workersOnSite && log.workersOnSite.length > 0 && (
@@ -2476,12 +3169,12 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
         )}
       </div>
 
-      {/* In-App Permit to Work (PTW) Preview Modal */}
-      {previewPtwDoc && (
+      {/* In-App Permit to Work (PTW) & HIRARC Preview Modal */}
+      {previewSafetyDoc && (
         <div
           id="modal-contractor-ptw-preview"
           className="fixed inset-0 z-60 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={handleClosePtwPreview}
+          onClick={handleCloseSafetyDocPreview}
         >
           <div
             className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
@@ -2490,21 +3183,21 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
             <div className="shrink-0 px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
-                  Permit to Work (PTW)
+                  {previewSafetyDoc.label}
                 </span>
                 <h4 className="text-sm font-bold truncate flex items-center gap-2">
-                  <span className="truncate">{previewPtwDoc.name}</span>
-                  {previewPtwDoc.sizeBytes ? (
+                  <span className="truncate">{previewSafetyDoc.name}</span>
+                  {previewSafetyDoc.sizeBytes ? (
                     <span className="text-[11px] font-mono text-slate-400 shrink-0">
-                      ({formatPoDocSize(previewPtwDoc.sizeBytes)})
+                      ({formatPoDocSize(previewSafetyDoc.sizeBytes)})
                     </span>
                   ) : null}
                 </h4>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <a
-                  href={ptwPreviewBlobUrl || previewPtwDoc.dataUrl}
-                  download={previewPtwDoc.name}
+                  href={safetyPreviewBlobUrl || previewSafetyDoc.dataUrl}
+                  download={previewSafetyDoc.name}
                   className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -2512,25 +3205,25 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
                 </a>
                 <button
                   type="button"
-                  onClick={handleClosePtwPreview}
+                  onClick={handleCloseSafetyDocPreview}
                   className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                  aria-label="Close PTW preview"
+                  aria-label="Close document preview"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
             <div className="flex-1 bg-slate-100 p-4 flex items-center justify-center min-h-[420px] overflow-auto">
-              {ptwPreviewBlobUrl ? (
+              {safetyPreviewBlobUrl ? (
                 <iframe
-                  title={`PTW - ${previewPtwDoc.name}`}
-                  src={ptwPreviewBlobUrl}
+                  title={`${previewSafetyDoc.label} - ${previewSafetyDoc.name}`}
+                  src={safetyPreviewBlobUrl}
                   className="w-full h-[72vh] rounded-lg border border-slate-300 bg-white"
                 />
               ) : (
                 <img
-                  src={previewPtwDoc.dataUrl}
-                  alt={previewPtwDoc.name}
+                  src={previewSafetyDoc.dataUrl}
+                  alt={previewSafetyDoc.name}
                   className="max-w-full max-h-[72vh] rounded-lg border border-slate-300 bg-white object-contain"
                 />
               )}

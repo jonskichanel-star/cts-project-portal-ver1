@@ -671,7 +671,7 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                     <Activity className="w-3.5 h-3.5 text-blue-600" />
                     <span>Project Status *</span>
                   </span>
-                  <span className="text-[10px] text-slate-400 font-normal">8 Lifecycle Stages</span>
+                  <span className="text-[10px] text-slate-400 font-normal">Lifecycle Stages</span>
                 </label>
                 <select
                   id="select-project-status"

@@ -105,6 +105,11 @@
           "description": "Extension of Time submissions and decisions (max 50 entries).",
           "items": { "type": "object" }
         },
+        "greenbookSubmissions": {
+          "type": "array",
+          "description": "Greenbook / Final Claim submissions per project, Base PO, or VO PO with CTS and Finance workflow tracking (max 50 entries, raw file blobs excluded).",
+          "items": { "type": "object" }
+        },
         "poNumber": { "type": "string", "maxLength": 80 },
         "poValue": { "type": "string", "maxLength": 60 },
         "poDate": { "type": "string", "maxLength": 30 },
@@ -157,6 +162,10 @@
           "type": "array",
           "description": "Contractor site check-in and check-out logs with weather condition and remarks (max 200 entries).",
           "items": { "type": "object" }
+        },
+        "safetyDocuments": {
+          "type": "object",
+          "description": "One-time site Permit to Work (PTW) and HIRARC metadata records with expiry dates (raw file blobs excluded)."
         },
         "coordinates": { "type": "object" },
         "startCoordinates": { "type": "object" },
@@ -270,6 +279,8 @@
             "FINANCE_PO_DELETED",
             "EOT_SUBMITTED",
             "EOT_REVIEWED",
+            "GREENBOOK_SUBMITTED",
+            "GREENBOOK_UPDATED",
             "HANDOVER_UPDATED",
             "CATALOG_UPDATED",
             "ACCESS_LIST_UPDATED",

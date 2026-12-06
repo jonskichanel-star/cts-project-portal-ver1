@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
   TelecomProject, 
   MilestoneStage,
@@ -52,7 +52,10 @@ import {
   CloudLightning,
   Wind,
   Users,
-  ShieldCheck
+  ShieldCheck,
+  BookOpenCheck,
+  Paperclip,
+  Upload
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -78,7 +81,8 @@ import {
   PO_STATUS_OPTIONS,
   PO_PROGRESS_OPTIONS,
   formatPoDocSize,
-  createPdfBlobUrl
+  createPdfBlobUrl,
+  readPdfFileAsDataUrl
 } from '../utils/poUtils';
 import { STANDARD_HANDOVER_CATEGORIES, computeHandoverSummary, formatFileSize } from '../utils/handoverUtils';
 import {
@@ -110,6 +114,13 @@ import {
   getLatestApprovedEot
 } from '../utils/eotUtils';
 import { generateEotPdf } from '../utils/eotPdfGenerator';
+import {
+  GREENBOOK_FLOW_STEPS,
+  GreenbookSubmitPayload,
+  getGreenbookFlowStepIndex,
+  getGreenbookStatusBadgeClass,
+  getProjectGreenbookPoTargets
+} from '../utils/greenbookUtils';
 
 export interface EotSubmitPayload {
   requestedNewRfsDate: string;
@@ -144,6 +155,8 @@ interface ProjectDetailModalProps {
     approvedNewRfsDate?: string,
     decisionRemarks?: string
   ) => void;
+  onSubmitGreenbook?: (projectId: string, payload: GreenbookSubmitPayload) => void;
+  defaultActorName?: string;
   financePos?: FinanceUploadedPo[];
   onLinkFinancePo?: (projectId: string, financePoId: string) => void;
   isOnline?: boolean;
@@ -168,13 +181,15 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   onUpdateWayleave,
   onSubmitEot,
   onReviewEot,
+  onSubmitGreenbook,
+  defaultActorName,
   financePos = [],
   onLinkFinancePo,
   isOnline = true
 }) => {
   const canMasterEdit = masterAdminMode;
   const canEditWayleaveHere = (wayleaveMode || canMasterEdit) && Boolean(onUpdateWayleave);
-  const canEditPoVoFull = financeMode || canMasterEdit;
+  const canEditPoVoFull = !contractorMode && (financeMode || canMasterEdit);
   const [activeTab, setActiveTab] = useState<'overview' | 'monitoring' | 'photos' | 'logs'>('overview');
   const [monitoringStageFilter, setMonitoringStageFilter] = useState<MilestoneStage | 'all'>('all');
   const [photoFilterStage, setPhotoFilterStage] = useState<string>('all');
@@ -261,8 +276,8 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   const [draftPoProgress, setDraftPoProgress] = useState<string>('');
   const [draftVoPos, setDraftVoPos] = useState<VoPoItem[]>([]);
 
-  // Expandable Contractor Day-by-Day Accumulative Monitoring (Published logs) inside Detail Work Progress per Milestone
-  const [expandedMilestoneLogs, setExpandedMilestoneLogs] = useState<Record<string, boolean>>({});
+  // Selected small milestone card inside Detail Work Progress per Milestone (shows deadline editor, notes & published logs)
+  const [selectedMilestoneStage, setSelectedMilestoneStage] = useState<MilestoneStage | null>(null);
   const [showAllMilestonesMonitoring, setShowAllMilestonesMonitoring] = useState<boolean>(false);
   const [allMilestonesMonitoringScope, setAllMilestonesMonitoringScope] = useState<'all' | MilestoneStage>('all');
   const [showCheckInOutLogs, setShowCheckInOutLogs] = useState<boolean>(false);
@@ -299,6 +314,22 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   const [reviewApprovedDates, setReviewApprovedDates] = useState<Record<string, string>>({});
   const [reviewRemarks, setReviewRemarks] = useState<Record<string, string>>({});
 
+  // Contractor Greenbook / Final Claim Inline State (inside Project Detail modal)
+  const [isGreenbookOpen, setIsGreenbookOpen] = useState<boolean>(false);
+  const [draftGbSubmittedTo, setDraftGbSubmittedTo] = useState<string>('');
+  const [draftGbDate, setDraftGbDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [draftGbSubmittedBy, setDraftGbSubmittedBy] = useState<string>(defaultActorName || '');
+  const [draftGbRemarks, setDraftGbRemarks] = useState<string>('');
+  const [draftGbDocFile, setDraftGbDocFile] = useState<{
+    name: string;
+    sizeBytes: number;
+    type: string;
+    dataUrl: string;
+  } | null>(null);
+  const [gbFormError, setGbFormError] = useState<string>('');
+  const [gbSubmitSuccess, setGbSubmitSuccess] = useState<string>('');
+  const gbFileInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     setEditingStage(null);
     setIsEditingActualDate(false);
@@ -306,12 +337,20 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
     setIsEditingWayleave(false);
     setIsApplyingEot(false);
     setEotFormError('');
-    setExpandedMilestoneLogs({});
+    setIsGreenbookOpen(false);
+    setDraftGbSubmittedTo('');
+    setDraftGbDate(new Date().toISOString().split('T')[0]);
+    setDraftGbSubmittedBy(defaultActorName || '');
+    setDraftGbRemarks('');
+    setDraftGbDocFile(null);
+    setGbFormError('');
+    setGbSubmitSuccess('');
+    setSelectedMilestoneStage(null);
     setShowAllMilestonesMonitoring(false);
     setAllMilestonesMonitoringScope('all');
     setShowCheckInOutLogs(false);
     setConfirmDeleteOpen(false);
-  }, [project?.id, isOpen, contractorMode, wayleaveMode, financeMode]);
+  }, [project?.id, isOpen, contractorMode, wayleaveMode, financeMode, defaultActorName]);
 
   const stageLogCounts = useMemo(() => {
     if (!project) {
@@ -390,6 +429,86 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
     setTimeout(() => {
       document.getElementById('eot-section-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
+  };
+
+  const handleToggleGreenbookPanel = () => {
+    const nextOpen = !isGreenbookOpen;
+    setActiveTab('overview');
+    setIsGreenbookOpen(nextOpen);
+    setGbFormError('');
+    setGbSubmitSuccess('');
+    if (nextOpen) {
+      if (!draftGbSubmittedBy) {
+        setDraftGbSubmittedBy(defaultActorName || project.leadTechnician || project.contractor || '');
+      }
+      setTimeout(() => {
+        document.getElementById('greenbook-section-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  };
+
+  const handleGbFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setGbFormError('');
+    if (file.size > 12 * 1024 * 1024) {
+      setGbFormError('Document exceeds 12MB limit. Please attach a smaller PDF or document.');
+      return;
+    }
+    try {
+      const dataUrl = await readPdfFileAsDataUrl(file);
+      setDraftGbDocFile({
+        name: file.name,
+        sizeBytes: file.size,
+        type: file.type || 'application/pdf',
+        dataUrl
+      });
+    } catch {
+      setGbFormError('Unable to read the attached file. Please try again.');
+    }
+  };
+
+  const handleSubmitGreenbookForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contractorMode || !onSubmitGreenbook) return;
+    setGbFormError('');
+    setGbSubmitSuccess('');
+
+    if (!draftGbSubmittedTo.trim()) {
+      setGbFormError('Please enter who the Greenbook / Final Claim is submitted to.');
+      return;
+    }
+    if (!draftGbDate) {
+      setGbFormError('Please enter the submission date.');
+      return;
+    }
+
+    const connectedPoList = getProjectGreenbookPoTargets(project);
+    const primaryPo = connectedPoList[0];
+    const resolvedPoNumber =
+      primaryPo?.poNumber || (project.poNumber || '').trim() || project.code;
+
+    onSubmitGreenbook(project.id, {
+      targetType: primaryPo?.targetType || 'BASE_PO',
+      poNumber: resolvedPoNumber,
+      voId: primaryPo?.voId,
+      submittedTo: draftGbSubmittedTo.trim(),
+      submittedDate: draftGbDate,
+      submittedBy:
+        draftGbSubmittedBy.trim() || defaultActorName || `${project.contractor} Officer`,
+      remarks: draftGbRemarks.trim() || undefined,
+      documentName: draftGbDocFile?.name,
+      documentSizeBytes: draftGbDocFile?.sizeBytes,
+      documentType: draftGbDocFile?.type,
+      documentDataUrl: draftGbDocFile?.dataUrl
+    });
+
+    setDraftGbRemarks('');
+    setDraftGbDocFile(null);
+    if (gbFileInputRef.current) gbFileInputRef.current.value = '';
+    setGbSubmitSuccess(
+      `Greenbook / Final Claim submitted to ${draftGbSubmittedTo.trim()} for ${project.code}.`
+    );
   };
 
   const handleSubmitEotForm = (e: React.FormEvent) => {
@@ -657,12 +776,13 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[#0B1424]/70 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-white text-slate-900 rounded-2xl max-w-5xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border border-white/25">
+      <div className="bg-white text-slate-900 rounded-2xl max-w-5xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-white/25">
         
         {/* Header Strip */}
-        <div className="shrink-0 p-5 border-b border-slate-200 bg-[#F7F9FC] flex items-start justify-between gap-4">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+        <div className="px-5 py-4 border-b border-slate-200 bg-[#F7F9FC] space-y-2.5">
+          {/* Top Row: Project Badges (Left) & Action Buttons (Right) */}
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
               <span className="px-2.5 py-0.5 rounded text-xs font-bold bg-slate-900 text-white font-mono tracking-wider">
                 {project.code}
               </span>
@@ -708,23 +828,122 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
               </span>
             </div>
 
-            <h2 className="text-xl font-bold text-slate-900 leading-snug">
+            <div className="flex items-center gap-1.5 flex-wrap justify-end ml-auto">
+              {wayleaveMode && !canMasterEdit && (
+                <span className="px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-bold inline-flex items-center gap-1">
+                  <Lock className="w-3 h-3" />
+                  <span>View-Only (Wayleave Editable)</span>
+                </span>
+              )}
+
+              {financeMode && !canMasterEdit && (
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1">
+                  <Lock className="w-3 h-3" />
+                  <span>View-Only (PO &amp; VO Editable)</span>
+                </span>
+              )}
+
+              {canMasterEdit && (wayleaveMode || financeMode || contractorMode) && (
+                <span className="px-2.5 py-1 rounded-lg bg-blue-950 border border-blue-800 text-blue-100 text-[11px] font-bold inline-flex items-center gap-1">
+                  <span>Master Admin · Full Edit</span>
+                </span>
+              )}
+
+              {(canMasterEdit || (!wayleaveMode && !financeMode)) && onEditProject && (
+                <button
+                  id="btn-modal-edit-project"
+                  type="button"
+                  onClick={() => onEditProject(project)}
+                  className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100 transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  <span>Edit Project</span>
+                </button>
+              )}
+
+              {canMasterEdit && !rolloutMode && !wayleaveMode && !financeMode && !contractorMode && onDeleteProject && (
+                <button
+                  id="btn-modal-delete-project"
+                  type="button"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="px-2.5 py-1.5 rounded-lg border border-rose-300 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-600 hover:text-white transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  title="Delete Project"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              )}
+
+              {contractorMode && onSubmitEot && (
+                <button
+                  id="btn-apply-eot"
+                  type="button"
+                  onClick={handleOpenApplyEot}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  <span>Apply EOT</span>
+                </button>
+              )}
+
+              {contractorMode && onSubmitGreenbook && (
+                <button
+                  id="btn-modal-submit-greenbook"
+                  type="button"
+                  onClick={handleToggleGreenbookPanel}
+                  aria-expanded={isGreenbookOpen}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <span>{isGreenbookOpen ? 'Hide Greenbook' : 'Submit / View Greenbook'}</span>
+                  {isGreenbookOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+
+              {(canMasterEdit || (!wayleaveMode && !financeMode)) && onOpenDailyUpdate && (
+                <button
+                  id="btn-modal-log-update"
+                  onClick={() => onOpenDailyUpdate(project)}
+                  className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>Log Update</span>
+                </button>
+              )}
+
+              <button
+                id="btn-close-detail-modal"
+                onClick={onClose}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+                aria-label="Close project detail"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Full-Width Title, Description & Metadata */}
+          <div className="space-y-2">
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
               {project.name}
             </h2>
 
             {project.description && (
-              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed bg-white/70 p-2.5 rounded-lg border border-slate-200 max-h-24 overflow-y-auto">
+              <p className="text-xs text-slate-600 leading-relaxed bg-white/80 px-3 py-2 rounded-lg border border-slate-200/90 max-h-20 overflow-y-auto">
                 {project.description}
               </p>
             )}
 
-            <div className="flex items-center gap-3 text-xs text-slate-600 mt-2 flex-wrap">
-              <span className="flex items-center gap-1">
-                <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                <span>District: <strong className="text-slate-800 font-medium">{project.region}</strong></span>
+            <div className="flex items-center gap-x-5 gap-y-1.5 text-xs text-slate-600 flex-wrap pt-0.5">
+              <span className="flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>District: <strong className="text-slate-800 font-semibold">{project.region}</strong></span>
               </span>
               <span className="flex items-center gap-1.5">
-                <Building className="w-3.5 h-3.5 text-slate-400" />
+                <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <span>Contractor:</span>
                 <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
                   getContractorBadgeClass(project.contractor)
@@ -732,94 +951,16 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                   {project.contractor}
                 </span>
               </span>
-              <span className="flex items-center gap-1">
-                <User className="w-3.5 h-3.5 text-slate-400" />
-                <span>Lead: <strong className="text-slate-800 font-medium">{project.leadTechnician}</strong></span>
+              <span className="flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>Lead: <strong className="text-slate-800 font-semibold">{project.leadTechnician}</strong></span>
               </span>
             </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-            {wayleaveMode && !canMasterEdit && (
-              <span className="px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-bold inline-flex items-center gap-1">
-                <Lock className="w-3 h-3" />
-                <span>View-Only (Wayleave Editable)</span>
-              </span>
-            )}
-
-            {financeMode && !canMasterEdit && (
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1">
-                <Lock className="w-3 h-3" />
-                <span>View-Only (PO &amp; VO Editable)</span>
-              </span>
-            )}
-
-            {canMasterEdit && (wayleaveMode || financeMode || contractorMode) && (
-              <span className="px-2.5 py-1 rounded-lg bg-blue-950 border border-blue-800 text-blue-100 text-[11px] font-bold inline-flex items-center gap-1">
-                <span>Master Admin · Full Edit</span>
-              </span>
-            )}
-
-            {(canMasterEdit || (!wayleaveMode && !financeMode)) && onEditProject && (
-              <button
-                id="btn-modal-edit-project"
-                type="button"
-                onClick={() => onEditProject(project)}
-                className="px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100 transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-              >
-                <Edit2 className="w-3.5 h-3.5" />
-                <span>Edit Project</span>
-              </button>
-            )}
-
-            {canMasterEdit && !rolloutMode && !wayleaveMode && !financeMode && !contractorMode && onDeleteProject && (
-              <button
-                id="btn-modal-delete-project"
-                type="button"
-                onClick={() => setConfirmDeleteOpen(true)}
-                className="px-3 py-1.5 rounded-lg border border-rose-300 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-600 hover:text-white transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                title="Delete Project"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete</span>
-              </button>
-            )}
-
-            {contractorMode && onSubmitEot && (
-              <button
-                id="btn-apply-eot"
-                type="button"
-                onClick={handleOpenApplyEot}
-                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors flex items-center gap-1.5 shadow-xs"
-              >
-                <CalendarClock className="w-3.5 h-3.5" />
-                <span>Apply EOT</span>
-              </button>
-            )}
-
-            {(canMasterEdit || (!wayleaveMode && !financeMode)) && onOpenDailyUpdate && (
-              <button
-                id="btn-modal-log-update"
-                onClick={() => onOpenDailyUpdate(project)}
-                className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-xs"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                <span>Log Update</span>
-              </button>
-            )}
-
-            <button
-              id="btn-close-detail-modal"
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
           </div>
         </div>
 
         {/* Oversight Tabs */}
-        <div className="shrink-0 px-5 border-b border-slate-200 bg-white flex items-center gap-6 overflow-x-auto text-xs sm:text-sm font-semibold min-h-[50px]">
+        <div className="px-5 border-b border-slate-200 bg-white flex items-center gap-6 overflow-x-auto text-xs sm:text-sm font-semibold min-h-[50px]">
           <button
             onClick={() => setActiveTab('overview')}
             className={`shrink-0 py-3.5 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
@@ -870,7 +1011,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
         </div>
 
         {/* Tab Body */}
-        <div className="p-5 overflow-y-auto flex-1 text-sm bg-slate-50/50">
+        <div className="p-5 text-sm bg-slate-50/50">
           
           {/* TAB 1: OVERVIEW & MILESTONES */}
           {activeTab === 'overview' && (
@@ -1413,7 +1554,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                 const poSummary = computeProjectPoSummary(project);
                 return (
                   <div className="space-y-3">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className={`grid grid-cols-2 ${contractorMode ? 'sm:grid-cols-3' : 'sm:grid-cols-4'} gap-3`}>
                       <div className="p-3 bg-white rounded-xl border border-slate-200">
                         <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1 mb-1">
                           <Receipt className="w-3 h-3 text-slate-400" />
@@ -1446,40 +1587,67 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                             {project.poProgress}
                           </p>
                         )}
-                        {!rolloutMode && (canMasterEdit || (!contractorMode && !wayleaveMode && !financeMode)) && onLinkFinancePo && (() => {
-                          const selectablePos = financePos.filter(
-                            (fp) => !fp.linkedProjectId || fp.linkedProjectId === project.id
+                        {contractorMode ? (() => {
+                          const linkedPo = financePos.find(
+                            (fp) => fp.id === project.linkedFinancePoId
                           );
-                          if (selectablePos.length === 0) return null;
                           return (
                             <div className="mt-2 pt-2 border-t border-slate-100">
-                              <label
-                                htmlFor="select-detail-modal-finance-po"
-                                className="block text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 mb-1"
-                              >
-                                Select PO from Finance Upload
-                              </label>
-                              <select
-                                id="select-detail-modal-finance-po"
-                                value={project.linkedFinancePoId || ''}
-                                onChange={(e) => {
-                                  if (e.target.value) {
-                                    onLinkFinancePo(project.id, e.target.value);
-                                  }
-                                }}
-                                className="w-full bg-emerald-50/60 border border-emerald-300 rounded-md px-2 py-1 text-[10.5px] font-mono font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-                              >
-                                <option value="">-- Choose Finance PO --</option>
-                                {selectablePos.map((fp) => (
-                                  <option key={fp.id} value={fp.id}>
-                                    {fp.poNumber} · {fp.poTotalValue} (RFS {fp.rfsDate})
-                                  </option>
-                                ))}
-                              </select>
+                              <span className="flex items-center justify-between gap-1 text-[9.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                                <span>PO from Finance Upload</span>
+                                <span className="inline-flex items-center gap-0.5 text-[9px] text-slate-400">
+                                  <Lock className="w-2.5 h-2.5" />
+                                  <span>View Only</span>
+                                </span>
+                              </span>
+                              <div className="w-full bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-[10.5px] font-mono font-bold text-slate-700 truncate">
+                                {linkedPo
+                                  ? `${linkedPo.poNumber}${linkedPo.rfsDate ? ` (RFS ${linkedPo.rfsDate})` : ''}`
+                                  : project.poNumber
+                                  ? `${project.poNumber}${project.ctsRfsDate ? ` (RFS ${project.ctsRfsDate})` : ''}`
+                                  : 'No Finance PO linked'}
+                              </div>
                             </div>
                           );
-                        })()}
-                        {project.poDocumentDataUrl && (
+                        })() : (
+                          !rolloutMode &&
+                          (canMasterEdit || (!wayleaveMode && !financeMode)) &&
+                          onLinkFinancePo &&
+                          (() => {
+                            const selectablePos = financePos.filter(
+                              (fp) => !fp.linkedProjectId || fp.linkedProjectId === project.id
+                            );
+                            if (selectablePos.length === 0) return null;
+                            return (
+                              <div className="mt-2 pt-2 border-t border-slate-100">
+                                <label
+                                  htmlFor="select-detail-modal-finance-po"
+                                  className="block text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 mb-1"
+                                >
+                                  Select PO from Finance Upload
+                                </label>
+                                <select
+                                  id="select-detail-modal-finance-po"
+                                  value={project.linkedFinancePoId || ''}
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      onLinkFinancePo(project.id, e.target.value);
+                                    }
+                                  }}
+                                  className="w-full bg-emerald-50/60 border border-emerald-300 rounded-md px-2 py-1 text-[10.5px] font-mono font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                                >
+                                  <option value="">-- Choose Finance PO --</option>
+                                  {selectablePos.map((fp) => (
+                                    <option key={fp.id} value={fp.id}>
+                                      {fp.poNumber} · {fp.poTotalValue} (RFS {fp.rfsDate})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            );
+                          })()
+                        )}
+                        {!contractorMode && project.poDocumentDataUrl && (
                           <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-1.5 flex-wrap">
                             <button
                               id="btn-project-detail-view-po-pdf"
@@ -1504,20 +1672,22 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                         )}
                       </div>
 
-                      <div className="p-3 bg-white rounded-xl border border-slate-200">
-                        <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1 mb-1">
-                          <DollarSign className="w-3 h-3 text-slate-400" />
-                          <span>{poSummary.voCount > 0 ? 'Total PO Issuance' : 'PO Value'}</span>
-                        </span>
-                        <p className={`text-sm font-bold truncate tabular-nums ${poSummary.isCancelled ? 'text-rose-700' : 'text-emerald-700'}`}>
-                          {poSummary.formattedTotal}
-                        </p>
-                        {poSummary.voCount > 0 && !poSummary.isCancelled && (
-                          <p className="text-[10px] text-slate-500 mt-0.5 truncate tabular-nums">
-                            Base {poSummary.formattedBase} + VO {poSummary.formattedVoTotal}
+                      {!contractorMode && (
+                        <div className="p-3 bg-white rounded-xl border border-slate-200">
+                          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1 mb-1">
+                            <DollarSign className="w-3 h-3 text-slate-400" />
+                            <span>{poSummary.voCount > 0 ? 'Total PO Issuance' : 'PO Value'}</span>
+                          </span>
+                          <p className={`text-sm font-bold truncate tabular-nums ${poSummary.isCancelled ? 'text-rose-700' : 'text-emerald-700'}`}>
+                            {poSummary.formattedTotal}
                           </p>
-                        )}
-                      </div>
+                          {poSummary.voCount > 0 && !poSummary.isCancelled && (
+                            <p className="text-[10px] text-slate-500 mt-0.5 truncate tabular-nums">
+                              Base {poSummary.formattedBase} + VO {poSummary.formattedVoTotal}
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                       <div className="p-3 bg-white rounded-xl border border-slate-200">
                         <div className="flex items-center justify-between gap-1 mb-1">
@@ -1641,10 +1811,18 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                           </span>
                         </span>
                         <div className="flex items-center gap-2.5 flex-wrap">
-                          <span className="font-black text-emerald-700 tabular-nums">
-                            Total Issuance: {poSummary.formattedTotal}
-                          </span>
-                          {(canEditPoVoProgress || canEditPoVoFull) && onUpdateProjectPoVo && !isEditingPoVo && (
+                          {contractorMode && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-indigo-200 text-indigo-700 text-[10px] font-bold">
+                              <Lock className="w-2.5 h-2.5" />
+                              <span>View Only</span>
+                            </span>
+                          )}
+                          {!contractorMode && (
+                            <span className="font-black text-emerald-700 tabular-nums">
+                              Total Issuance: {poSummary.formattedTotal}
+                            </span>
+                          )}
+                          {!contractorMode && (canEditPoVoProgress || canEditPoVoFull) && onUpdateProjectPoVo && !isEditingPoVo && (
                             <button
                               id="btn-detail-edit-po-vo"
                               type="button"
@@ -1658,7 +1836,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                         </div>
                       </div>
 
-                      {isEditingPoVo ? (
+                      {!contractorMode && isEditingPoVo ? (
                         <div className="space-y-3 bg-white rounded-xl border border-indigo-200 p-3.5">
                           <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                             <span className="text-xs font-bold text-slate-900">
@@ -1974,9 +2152,11 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                                 </span>
                               )}
                             </div>
-                            <span className={`font-bold shrink-0 tabular-nums ${poSummary.isCancelled ? 'line-through text-rose-500' : 'text-slate-900'}`}>
-                              {poSummary.formattedBase}
-                            </span>
+                            {!contractorMode && (
+                              <span className={`font-bold shrink-0 tabular-nums ${poSummary.isCancelled ? 'line-through text-rose-500' : 'text-slate-900'}`}>
+                                {poSummary.formattedBase}
+                              </span>
+                            )}
                           </div>
 
                           {poSummary.voCount === 0 ? (
@@ -2018,9 +2198,11 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                                       </span>
                                     )}
                                   </div>
-                                  <span className={`font-bold shrink-0 tabular-nums ${voStat === 'PO Cancelled' ? 'line-through text-rose-500' : 'text-indigo-700'}`}>
-                                    {vo.voPoValue || 'RM 0'}
-                                  </span>
+                                  {!contractorMode && (
+                                    <span className={`font-bold shrink-0 tabular-nums ${voStat === 'PO Cancelled' ? 'line-through text-rose-500' : 'text-indigo-700'}`}>
+                                      {vo.voPoValue || 'RM 0'}
+                                    </span>
+                                  )}
                                 </div>
                               );
                             })
@@ -2446,6 +2628,396 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                 );
               })()}
 
+              {/* 3C. Greenbook / Final Claim Submission & Live Flow (Per Project) */}
+              {(() => {
+                const gbList = [...(project.greenbookSubmissions || [])].sort((a, b) =>
+                  (b.submittedAt || b.submittedDate || '').localeCompare(
+                    a.submittedAt || a.submittedDate || ''
+                  )
+                );
+                const connectedPos = getProjectGreenbookPoTargets(project);
+                const returnedCount = gbList.filter(
+                  (g) => g.status === 'Returned to Contractor'
+                ).length;
+
+                if (!contractorMode && gbList.length === 0) return null;
+
+                return (
+                  <div
+                    id="greenbook-section-card"
+                    className={`rounded-xl border bg-white overflow-hidden transition-all ${
+                      returnedCount > 0
+                        ? 'border-rose-300 ring-1 ring-rose-200'
+                        : 'border-emerald-200'
+                    }`}
+                  >
+                    <div className="px-4 py-3 bg-gradient-to-r from-emerald-50 via-teal-50/60 to-white flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <BookOpenCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                          Greenbook / Final Claim
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 tabular-nums">
+                          {gbList.length} Registered
+                        </span>
+                        {returnedCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white tabular-nums">
+                            {returnedCount} Returned
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        id="btn-section-toggle-greenbook"
+                        type="button"
+                        onClick={handleToggleGreenbookPanel}
+                        aria-expanded={isGreenbookOpen}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer ${
+                          isGreenbookOpen
+                            ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        }`}
+                      >
+                        <span>
+                          {isGreenbookOpen
+                            ? 'Hide Greenbook'
+                            : contractorMode && onSubmitGreenbook
+                            ? 'Submit / View Greenbook'
+                            : 'View Greenbook Flow'}
+                        </span>
+                        {isGreenbookOpen ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    {isGreenbookOpen && (
+                      <div className="p-4 border-t border-emerald-100 space-y-4">
+                        {/* Contractor Submission Form — Scoped Strictly to This Project */}
+                        {contractorMode && onSubmitGreenbook && (
+                          <form
+                            onSubmit={handleSubmitGreenbookForm}
+                            className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3"
+                          >
+                            <div className="flex items-center justify-between flex-wrap gap-2">
+                              <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                                <Send className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Register Greenbook / Final Claim — {project.code}</span>
+                              </span>
+                            </div>
+
+                            {/* Connected PO & VO (View Only — No Selection, No PO Value) */}
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                Connected PO &amp; VO · {project.code} (View Only)
+                              </label>
+                              <div className="w-full min-h-[34px] bg-slate-100/90 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-center flex-wrap gap-1.5">
+                                {connectedPos.length === 0 ? (
+                                  <span className="text-xs font-medium text-slate-500">
+                                    No PO / VO connected to this project
+                                  </span>
+                                ) : (
+                                  connectedPos.map((opt) => (
+                                    <span
+                                      key={opt.key}
+                                      className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                                        opt.targetType === 'VO_PO'
+                                          ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                          : 'bg-white text-slate-800 border-slate-300'
+                                      }`}
+                                    >
+                                      {opt.targetType === 'BASE_PO' ? 'Base PO' : '+VO PO'}:{' '}
+                                      {opt.poNumber} · {opt.status}
+                                    </span>
+                                  ))
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Submitted To, Date, Submitted By, File */}
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                              <div className="sm:col-span-3">
+                                <label
+                                  htmlFor="input-modal-gb-submitted-to"
+                                  className="block text-[10px] font-bold uppercase text-slate-500 mb-1"
+                                >
+                                  Submitted To *
+                                </label>
+                                <input
+                                  id="input-modal-gb-submitted-to"
+                                  type="text"
+                                  list="modal-gb-submitted-to-suggestions"
+                                  value={draftGbSubmittedTo}
+                                  onChange={(e) => setDraftGbSubmittedTo(e.target.value)}
+                                  required
+                                  placeholder="e.g. CTS Project PIC / Dept"
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                                />
+                                <datalist id="modal-gb-submitted-to-suggestions">
+                                  {project.leadTechnician && project.leadTechnician !== '-' && (
+                                    <option value={project.leadTechnician} />
+                                  )}
+                                  <option value="CTS Project (Master)" />
+                                  <option value="CTS Project (Rollout)" />
+                                  <option value="CTS Finance Department" />
+                                </datalist>
+                              </div>
+
+                              <div className="sm:col-span-3">
+                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                  Submission Date *
+                                </label>
+                                <input
+                                  type="date"
+                                  value={draftGbDate}
+                                  onChange={(e) => setDraftGbDate(e.target.value)}
+                                  required
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-3">
+                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                  Submitted By
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draftGbSubmittedBy}
+                                  onChange={(e) => setDraftGbSubmittedBy(e.target.value)}
+                                  placeholder="Officer / PIC name"
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-3">
+                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                  Greenbook File (Optional)
+                                </label>
+                                <input
+                                  ref={gbFileInputRef}
+                                  type="file"
+                                  accept=".pdf,.xlsx,.xls,.doc,.docx,.png,.jpg,.jpeg"
+                                  onChange={handleGbFileChange}
+                                  className="hidden"
+                                />
+                                {draftGbDocFile ? (
+                                  <div className="flex items-center justify-between gap-1.5 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1.5 text-[11px]">
+                                    <span className="truncate font-semibold text-emerald-900 flex items-center gap-1">
+                                      <Paperclip className="w-3 h-3 shrink-0" />
+                                      <span className="truncate">{draftGbDocFile.name}</span>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDraftGbDocFile(null);
+                                        if (gbFileInputRef.current) gbFileInputRef.current.value = '';
+                                      }}
+                                      className="text-rose-600 hover:text-rose-800 shrink-0 cursor-pointer"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => gbFileInputRef.current?.click()}
+                                    className="w-full py-1.5 px-2.5 rounded-lg border border-dashed border-slate-300 bg-white hover:bg-emerald-50 hover:border-emerald-400 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                  >
+                                    <Upload className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span>Attach PDF / Doc</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Remarks + Submit */}
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2">
+                              <div className="flex-1">
+                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                  Submission Remarks / Supporting Notes
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draftGbRemarks}
+                                  onChange={(e) => setDraftGbRemarks(e.target.value)}
+                                  placeholder="e.g. Hardcopy Greenbook delivered to CTS office, ABD & OTDR completed..."
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                                />
+                              </div>
+                              <button
+                                id="btn-modal-confirm-submit-greenbook"
+                                type="submit"
+                                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                <span>Submit to CTS Dashboard</span>
+                              </button>
+                            </div>
+
+                            {gbFormError && (
+                              <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{gbFormError}</span>
+                              </div>
+                            )}
+                            {gbSubmitSuccess && (
+                              <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-1.5">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>{gbSubmitSuccess}</span>
+                              </div>
+                            )}
+                          </form>
+                        )}
+
+                        {/* Registered Greenbooks for This Project */}
+                        {gbList.length === 0 ? (
+                          <div className="p-4 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 text-xs text-slate-500">
+                            No Greenbook / Final Claim submitted for {project.code} yet.
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {gbList.map((submission) => {
+                              const activeStepIdx = getGreenbookFlowStepIndex(submission.status);
+                              const isReturned = submission.status === 'Returned to Contractor';
+                              return (
+                                <div
+                                  key={submission.id}
+                                  className={`p-3 rounded-xl border space-y-2 ${
+                                    isReturned
+                                      ? 'bg-rose-50/40 border-rose-200'
+                                      : 'bg-white border-slate-200'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between flex-wrap gap-2">
+                                    <div className="space-y-1">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="px-2 py-0.5 rounded bg-slate-900 text-white font-mono text-[10px] font-bold">
+                                          {submission.greenbookRefNo}
+                                        </span>
+                                        <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                                          To: {submission.submittedTo || 'CTS Project'}
+                                        </span>
+                                        {submission.poNumber && (
+                                          <span
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                              submission.targetType === 'VO_PO'
+                                                ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                                : 'bg-slate-100 text-slate-800 border-slate-200'
+                                            }`}
+                                          >
+                                            {submission.targetType === 'VO_PO' ? '+VO PO' : 'Base PO'}:{' '}
+                                            {submission.poNumber}
+                                          </span>
+                                        )}
+                                        <span
+                                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getGreenbookStatusBadgeClass(
+                                            submission.status
+                                          )}`}
+                                        >
+                                          {submission.status}
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-slate-500 flex items-center gap-2.5 flex-wrap">
+                                        <span>Submitted: {submission.submittedDate}</span>
+                                        <span>By: {submission.submittedBy}</span>
+                                        {submission.documentName && (
+                                          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                                            <FileText className="w-3 h-3" />
+                                            <span>
+                                              {submission.documentName}
+                                              {submission.documentSizeBytes
+                                                ? ` (${formatPoDocSize(submission.documentSizeBytes)})`
+                                                : ''}
+                                            </span>
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {submission.documentDataUrl && (
+                                      <a
+                                        href={submission.documentDataUrl}
+                                        download={submission.documentName || `${submission.greenbookRefNo}.pdf`}
+                                        className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                                      >
+                                        <Download className="w-3 h-3" />
+                                        <span>Download</span>
+                                      </a>
+                                    )}
+                                  </div>
+
+                                  {/* 4-Step Flow Strip */}
+                                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                    {GREENBOOK_FLOW_STEPS.map((step, idx) => {
+                                      const isCompleted = !isReturned && activeStepIdx >= idx;
+                                      const isCurrent = !isReturned && activeStepIdx === idx;
+                                      return (
+                                        <div
+                                          key={step.key}
+                                          className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 ${
+                                            isReturned && idx === 0
+                                              ? 'bg-rose-100 border-rose-300 text-rose-900'
+                                              : isCurrent
+                                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                                              : isCompleted
+                                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                              : 'bg-slate-50 border-slate-200 text-slate-400'
+                                          }`}
+                                        >
+                                          <span className="tabular-nums">{idx + 1}.</span>
+                                          <span className="truncate">{step.shortLabel}</span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+
+                                  {(submission.remarks ||
+                                    submission.ctsRemarks ||
+                                    submission.financeRemarks) && (
+                                    <div className="text-[11px] space-y-1 pt-1 border-t border-slate-100">
+                                      {submission.remarks && (
+                                        <p className="text-slate-600">
+                                          <strong className="text-slate-800">Contractor Note:</strong>{' '}
+                                          {submission.remarks}
+                                        </p>
+                                      )}
+                                      {submission.ctsRemarks && (
+                                        <p
+                                          className={
+                                            isReturned
+                                              ? 'text-rose-700 font-semibold'
+                                              : 'text-blue-800'
+                                          }
+                                        >
+                                          <strong>
+                                            CTS Review ({submission.reviewedBy || 'CTS'}):
+                                          </strong>{' '}
+                                          {submission.ctsRemarks}
+                                        </p>
+                                      )}
+                                      {submission.financeRemarks && (
+                                        <p className="text-teal-800">
+                                          <strong>
+                                            Finance Note ({submission.financeReceivedBy || 'Finance'}):
+                                          </strong>{' '}
+                                          {submission.financeRemarks}
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* 4. Detail Work Progress per Milestone */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
@@ -2550,6 +3122,120 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                         <X className="w-4 h-4" />
                       </button>
                     </div>
+
+                    {/* Site-Level One-Time PTW & HIRARC Documents Status */}
+                    {(project.safetyDocuments?.ptw || project.safetyDocuments?.hirarc) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {project.safetyDocuments?.ptw && (() => {
+                          const ptw = project.safetyDocuments.ptw;
+                          const todayIso = new Date().toISOString().split('T')[0];
+                          const isExpired = Boolean(ptw.expiryDate && ptw.expiryDate < todayIso);
+                          return (
+                            <div
+                              className={`p-2.5 rounded-xl border bg-white flex items-center justify-between gap-2 ${
+                                isExpired ? 'border-rose-300' : 'border-emerald-200'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1">
+                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  <span>Site PTW {isExpired ? '(EXPIRED)' : '(Active)'}</span>
+                                </span>
+                                <span className="text-xs font-bold text-slate-900 truncate block">
+                                  {ptw.fileName}
+                                </span>
+                                {ptw.expiryDate && (
+                                  <span
+                                    className={`text-[10.5px] font-mono block ${
+                                      isExpired ? 'text-rose-700 font-bold' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {isExpired ? `Expired: ${ptw.expiryDate}` : `Valid until: ${ptw.expiryDate}`}
+                                  </span>
+                                )}
+                              </div>
+                              {ptw.fileDataUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpenPtwPreview({
+                                      id: 'site-ptw',
+                                      projectId: project.id,
+                                      action: 'check_in',
+                                      date: ptw.expiryDate || todayIso,
+                                      timestamp: ptw.uploadedAt,
+                                      contractor: project.contractor,
+                                      technician: ptw.uploadedBy,
+                                      weatherCondition: 'Sunny',
+                                      remarks: '',
+                                      isSynced: true,
+                                      ptwDocumentName: ptw.fileName,
+                                      ptwDocumentSizeBytes: ptw.fileSizeBytes,
+                                      ptwDocumentType: ptw.fileType,
+                                      ptwDocumentDataUrl: ptw.fileDataUrl
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>View</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {project.safetyDocuments?.hirarc && (() => {
+                          const hirarc = project.safetyDocuments.hirarc;
+                          const todayIso = new Date().toISOString().split('T')[0];
+                          return (
+                            <div className="p-2.5 rounded-xl border border-teal-200 bg-white flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-teal-800 flex items-center gap-1">
+                                  <FileText className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                                  <span>Site HIRARC (Active · No Expiry)</span>
+                                </span>
+                                <span className="text-xs font-bold text-slate-900 truncate block">
+                                  {hirarc.fileName}
+                                </span>
+                                <span className="text-[10.5px] font-mono text-slate-500 block">
+                                  No expiry date · Uploaded on file
+                                </span>
+                              </div>
+                              {hirarc.fileDataUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpenPtwPreview({
+                                      id: 'site-hirarc',
+                                      projectId: project.id,
+                                      action: 'check_in',
+                                      date: hirarc.uploadedAt
+                                        ? hirarc.uploadedAt.split('T')[0]
+                                        : todayIso,
+                                      timestamp: hirarc.uploadedAt,
+                                      contractor: project.contractor,
+                                      technician: hirarc.uploadedBy,
+                                      weatherCondition: 'Sunny',
+                                      remarks: '',
+                                      isSynced: true,
+                                      ptwDocumentName: hirarc.fileName,
+                                      ptwDocumentSizeBytes: hirarc.fileSizeBytes,
+                                      ptwDocumentType: hirarc.fileType,
+                                      ptwDocumentDataUrl: hirarc.fileDataUrl
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-md bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>View</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
 
                     {(!project.checkInOutLogs || project.checkInOutLogs.length === 0) ? (
                       <div className="p-5 text-center rounded-xl bg-white border border-slate-200 text-xs text-slate-500">
@@ -2671,6 +3357,26 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                                 </div>
                               )}
 
+                              {/* HIRARC Reference */}
+                              {log.hirarcDocumentName && (
+                                <div className="px-2.5 py-1.5 rounded-lg bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-2 flex-wrap">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                                    <div className="min-w-0">
+                                      <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-800 block">
+                                        HIRARC Active
+                                      </span>
+                                      <span className="text-xs font-semibold text-slate-900 truncate block">
+                                        {log.hirarcDocumentName}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <span className="text-[10.5px] font-semibold text-indigo-700/80">
+                                    Site HIRARC linked
+                                  </span>
+                                </div>
+                              )}
+
                               {/* Workers on Site Table */}
                               {log.workersOnSite && log.workersOnSite.length > 0 && (
                                 <div className="rounded-lg border border-slate-200 overflow-hidden bg-slate-50/70">
@@ -2763,56 +3469,139 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {getProjectMilestoneStages(project).map((stageName) => {
+                {/* Small Milestone Stage Progress Cards */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                  {getProjectMilestoneStages(project).map((stageName, idx) => {
                     const m = project.milestones[stageName];
                     if (!m) return null;
 
                     const isDone = m.percentage >= 100;
-                    const isEditingThisStage = editingStage === stageName;
+                    const isSelected = selectedMilestoneStage === stageName;
+                    const stageLogCount = stageLogCounts[stageName] || 0;
+                    const stageColor = isDone ? '#10b981' : getStageHexColor(stageName, idx);
 
                     return (
-                      <div 
+                      <button
                         key={stageName}
-                        className="p-4 rounded-xl border border-slate-200 bg-white space-y-3 transition-all"
+                        type="button"
+                        onClick={() => {
+                          setSelectedMilestoneStage((prev) => (prev === stageName ? null : stageName));
+                          if (editingStage && editingStage !== stageName) {
+                            setEditingStage(null);
+                          }
+                        }}
+                        aria-expanded={isSelected}
+                        title={`${stageName} — ${m.completedQuantity} of ${m.targetQuantity} ${m.unit} (${m.percentage}%) · Click for details & logs`}
+                        className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-100 shadow-xs'
+                            : isDone
+                            ? 'bg-emerald-50/35 border-emerald-200 hover:border-emerald-400'
+                            : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-slate-50/60'
+                        }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className={`w-2.5 h-2.5 rounded-full ${
-                                isDone ? 'bg-emerald-500' : 'bg-blue-600'
-                              }`} />
-                              <h4 className="text-sm font-bold text-slate-900">{stageName}</h4>
+                        <div className="space-y-1.5 w-full">
+                          <div className="flex items-start justify-between gap-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: stageColor }}
+                              />
+                              <h4 className="text-[11.5px] font-bold text-slate-900 leading-tight truncate">
+                                {getStageShortLabel(stageName)}
+                              </h4>
                             </div>
-                            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                              {m.completedQuantity} of {m.targetQuantity} {m.unit} installed
-                            </p>
-                          </div>
-
-                          <div className="text-right">
-                            <span className={`text-lg font-black tabular-nums ${
-                              isDone ? 'text-emerald-600' : 'text-slate-900'
-                            }`}>
+                            <span
+                              className={`text-sm font-black tabular-nums leading-none shrink-0 ${
+                                isDone ? 'text-emerald-600' : 'text-slate-900'
+                              }`}
+                            >
                               {m.percentage}%
                             </span>
                           </div>
+
+                          {/* Compact progress bar */}
+                          <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-300"
+                              style={{
+                                width: `${Math.min(100, Math.max(0, m.percentage))}%`,
+                                backgroundColor: stageColor
+                              }}
+                            />
+                          </div>
+
+                          <p className="text-[10.5px] text-slate-600 font-medium tabular-nums truncate">
+                            {m.completedQuantity} / {m.targetQuantity} {m.unit}
+                          </p>
                         </div>
 
-                        {/* Progress bar */}
-                        <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                          <div 
-                            className={`h-full rounded-full ${
-                              isDone ? 'bg-emerald-500' : 'bg-blue-600'
+                        <div className="pt-1.5 border-t border-slate-100/90 flex items-center justify-between gap-1 text-[10px] w-full">
+                          <span className="inline-flex items-center gap-1 text-slate-500 truncate min-w-0">
+                            <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="font-mono truncate">{m.targetDeadline || '—'}</span>
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-0.5 font-bold shrink-0 ${
+                              isSelected
+                                ? 'text-blue-700'
+                                : stageLogCount > 0
+                                ? 'text-blue-600'
+                                : 'text-slate-400'
                             }`}
-                            style={{ width: `${m.percentage}%` }}
-                          />
+                          >
+                            <span className="tabular-nums">{stageLogCount}</span>
+                            {isSelected ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Expanded Detail Drawer for Selected Milestone Card */}
+                {selectedMilestoneStage && project.milestones[selectedMilestoneStage] && (() => {
+                  const stageName = selectedMilestoneStage;
+                  const m = project.milestones[stageName];
+                  const isDone = m.percentage >= 100;
+                  const isEditingThisStage = editingStage === stageName;
+                  const stageLogs = [...buildStageDayByDayHistory(project, stageName)].reverse();
+
+                  return (
+                    <div className="p-4 rounded-xl border border-blue-200 bg-white shadow-xs space-y-3">
+                      <div className="flex items-start justify-between gap-3 flex-wrap border-b border-slate-100 pb-2.5">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                isDone ? 'bg-emerald-500' : 'bg-blue-600'
+                              }`}
+                            />
+                            <h4 className="text-sm font-bold text-slate-900">{stageName}</h4>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-black tabular-nums ${
+                                isDone
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-blue-50 text-blue-700'
+                              }`}
+                            >
+                              {m.percentage}%
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                            {m.completedQuantity} of {m.targetQuantity} {m.unit} installed
+                          </p>
                         </div>
 
-                        {/* Target Deadline with in-place editor */}
-                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                          <div className="flex items-center gap-1 text-slate-500">
+                        <div className="flex items-center gap-3 flex-wrap">
+                          {/* Target Deadline with in-place editor */}
+                          <div className="flex items-center gap-1.5 text-xs bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
                             <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                            <span>Deadline:</span>
+                            <span className="text-slate-500">Deadline:</span>
                             {(canMasterEdit || (!contractorMode && !wayleaveMode && !financeMode)) && onUpdateStageDeadline && isEditingThisStage ? (
                               <div className="flex items-center gap-1">
                                 <input
@@ -2822,158 +3611,137 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                                   className="border border-blue-400 rounded px-1.5 py-0.5 text-xs bg-white text-slate-900"
                                 />
                                 <button
+                                  type="button"
                                   onClick={() => handleSaveDeadline(stageName)}
-                                  className="p-1 bg-blue-600 text-white rounded hover:bg-blue-700"
+                                  className="p-1 bg-blue-600 text-white rounded hover:bg-blue-700 cursor-pointer"
                                 >
                                   <Check className="w-3 h-3" />
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={() => setEditingStage(null)}
-                                  className="p-1 bg-slate-200 text-slate-700 rounded hover:bg-slate-300"
+                                  className="p-1 bg-slate-200 text-slate-700 rounded hover:bg-slate-300 cursor-pointer"
                                 >
                                   <X className="w-3 h-3" />
                                 </button>
                               </div>
                             ) : (
-                              <strong className="text-slate-800">{m.targetDeadline}</strong>
+                              <>
+                                <strong className="text-slate-800 font-mono">{m.targetDeadline}</strong>
+                                {(canMasterEdit || (!contractorMode && !wayleaveMode && !financeMode)) && onUpdateStageDeadline ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditDeadline(stageName, m.targetDeadline)}
+                                    title="Adjust stage target deadline"
+                                    className="ml-1 text-blue-600 hover:text-blue-800 flex items-center gap-0.5 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    <Edit2 className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                ) : (
+                                  <span
+                                    className="ml-1 text-slate-400 flex items-center gap-0.5 text-[10px] font-semibold"
+                                    title="Stage deadlines can only be changed by CTS Admin"
+                                  >
+                                    <Lock className="w-3 h-3" />
+                                    <span>Read-only</span>
+                                  </span>
+                                )}
+                              </>
                             )}
                           </div>
 
-                          {(canMasterEdit || (!contractorMode && !wayleaveMode && !financeMode)) && onUpdateStageDeadline && !isEditingThisStage && (
-                            <button
-                              onClick={() => handleStartEditDeadline(stageName, m.targetDeadline)}
-                              title="Adjust stage target deadline to test alert trigger"
-                              className="text-slate-400 hover:text-blue-600 flex items-center gap-1 text-[11px]"
-                            >
-                              <Edit2 className="w-3 h-3" />
-                              <span>Edit</span>
-                            </button>
-                          )}
-                          {(!canMasterEdit && (contractorMode || wayleaveMode || financeMode || !onUpdateStageDeadline)) && (
-                            <span className="text-slate-400 flex items-center gap-1 text-[10px] font-semibold" title="Stage deadlines can only be changed by CTS Admin">
-                              <Lock className="w-3 h-3" />
-                              <span>Read-only</span>
-                            </span>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedMilestoneStage(null);
+                              setEditingStage(null);
+                            }}
+                            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            title="Close stage details"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Stage specific technical notes */}
+                      {m.notes && (
+                        <p className="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-100 italic">
+                          &quot;{m.notes}&quot;
+                        </p>
+                      )}
+
+                      {/* Stage Day-by-Day Accumulative Monitoring (Published logs) */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                            <TrendingUp className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Day-by-Day Accumulative Monitoring (Published logs)</span>
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 tabular-nums">
+                            {stageLogs.length} {stageLogs.length === 1 ? 'log' : 'logs'}
+                          </span>
                         </div>
 
-                        {/* Stage specific technical notes */}
-                        {m.notes && (
-                          <p className="text-xs text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-100 italic">
-                            &quot;{m.notes}&quot;
-                          </p>
-                        )}
-
-                        {/* Expandable Contractor Day-by-Day Accumulative Monitoring (Published logs) */}
-                        {(() => {
-                          const stageLogs = [...buildStageDayByDayHistory(project, stageName)].reverse();
-                          const isExpanded = !!expandedMilestoneLogs[stageName];
-                          return (
-                            <div className="pt-2 border-t border-slate-100 space-y-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedMilestoneLogs((prev) => ({
-                                    ...prev,
-                                    [stageName]: !prev[stageName]
-                                  }))
-                                }
-                                className={`w-full px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center justify-between gap-2 transition-colors ${
-                                  isExpanded
-                                    ? 'bg-blue-50 border-blue-300 text-blue-800'
-                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-blue-50/60 hover:border-blue-300 hover:text-blue-700'
-                                }`}
-                              >
-                                <span className="flex items-center gap-1.5 truncate">
-                                  <TrendingUp className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                                  <span className="truncate">
-                                    Day-by-Day Accumulative Monitoring
-                                  </span>
-                                  <span className="text-[10px] font-semibold text-slate-500 shrink-0">
-                                    (Published logs)
-                                  </span>
-                                </span>
-                                <span className="flex items-center gap-1.5 shrink-0">
-                                  <span
-                                    className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
-                                      stageLogs.length > 0
-                                        ? 'bg-blue-100 text-blue-800'
-                                        : 'bg-slate-200 text-slate-600'
-                                    }`}
-                                  >
-                                    {stageLogs.length}
-                                  </span>
-                                  {isExpanded ? (
-                                    <ChevronUp className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <ChevronDown className="w-3.5 h-3.5" />
-                                  )}
-                                </span>
-                              </button>
-
-                              {isExpanded && (
-                                <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-                                  {stageLogs.length === 0 ? (
-                                    <div className="p-3 text-center text-[11px] text-slate-400 italic">
-                                      No published contractor daily logs recorded for {stageName} yet.
-                                    </div>
-                                  ) : (
-                                    <div className="overflow-x-auto max-h-52 overflow-y-auto">
-                                      <table className="w-full text-left border-collapse text-[11px]">
-                                        <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider sticky top-0 border-b border-slate-200">
-                                          <tr>
-                                            <th className="py-1.5 px-2 font-semibold">Date</th>
-                                            <th className="py-1.5 px-2 font-semibold text-right">Daily Added</th>
-                                            <th className="py-1.5 px-2 font-semibold text-right">Accumulative</th>
-                                            <th className="py-1.5 px-2 font-semibold text-right">%</th>
-                                            <th className="py-1.5 px-2 font-semibold">Contractor / Tech</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-100">
-                                          {stageLogs.map((entry) => (
-                                            <tr key={entry.id} className="hover:bg-slate-50 text-slate-700">
-                                              <td className="py-1.5 px-2 whitespace-nowrap font-medium text-slate-900">
-                                                {entry.date}
-                                              </td>
-                                              <td className="py-1.5 px-2 text-right whitespace-nowrap font-semibold text-emerald-700">
-                                                +{entry.dailyAdded} {entry.unit}
-                                                {entry.dailyPercentGain > 0 && (
-                                                  <span className="text-[10px] text-slate-400 ml-1">
-                                                    (+{entry.dailyPercentGain}%)
-                                                  </span>
-                                                )}
-                                              </td>
-                                              <td className="py-1.5 px-2 text-right whitespace-nowrap font-mono text-slate-800">
-                                                {entry.accumulativeQuantity}/{entry.targetQuantity} {entry.unit}
-                                              </td>
-                                              <td className="py-1.5 px-2 text-right font-bold text-slate-900 tabular-nums">
-                                                {entry.accumulativePercentage}%
-                                              </td>
-                                              <td className="py-1.5 px-2 text-slate-600">
-                                                <span className="font-medium text-slate-800 block truncate max-w-[130px]" title={entry.contractorCompany}>
-                                                  {entry.contractorCompany} · {entry.technician}
-                                                </span>
-                                                {entry.notes && (
-                                                  <span className="text-[10px] text-slate-400 block truncate max-w-[160px]" title={entry.notes}>
-                                                    {entry.notes}
-                                                  </span>
-                                                )}
-                                              </td>
-                                            </tr>
-                                          ))}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
+                        <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+                          {stageLogs.length === 0 ? (
+                            <div className="p-3 text-center text-[11px] text-slate-400 italic">
+                              No published contractor daily logs recorded for {stageName} yet.
                             </div>
-                          );
-                        })()}
+                          ) : (
+                            <div className="overflow-x-auto max-h-52 overflow-y-auto">
+                              <table className="w-full text-left border-collapse text-[11px]">
+                                <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider sticky top-0 border-b border-slate-200">
+                                  <tr>
+                                    <th className="py-1.5 px-2.5 font-semibold">Date</th>
+                                    <th className="py-1.5 px-2.5 font-semibold text-right">Daily Added</th>
+                                    <th className="py-1.5 px-2.5 font-semibold text-right">Accumulative</th>
+                                    <th className="py-1.5 px-2.5 font-semibold text-right">%</th>
+                                    <th className="py-1.5 px-2.5 font-semibold">Contractor / Tech</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {stageLogs.map((entry) => (
+                                    <tr key={entry.id} className="hover:bg-slate-50 text-slate-700">
+                                      <td className="py-1.5 px-2.5 whitespace-nowrap font-medium text-slate-900">
+                                        {entry.date}
+                                      </td>
+                                      <td className="py-1.5 px-2.5 text-right whitespace-nowrap font-semibold text-emerald-700">
+                                        +{entry.dailyAdded} {entry.unit}
+                                        {entry.dailyPercentGain > 0 && (
+                                          <span className="text-[10px] text-slate-400 ml-1">
+                                            (+{entry.dailyPercentGain}%)
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="py-1.5 px-2.5 text-right whitespace-nowrap font-mono text-slate-800">
+                                        {entry.accumulativeQuantity}/{entry.targetQuantity} {entry.unit}
+                                      </td>
+                                      <td className="py-1.5 px-2.5 text-right font-bold text-slate-900 tabular-nums">
+                                        {entry.accumulativePercentage}%
+                                      </td>
+                                      <td className="py-1.5 px-2.5 text-slate-600">
+                                        <span className="font-medium text-slate-800 block truncate max-w-[200px]" title={entry.contractorCompany}>
+                                          {entry.contractorCompany} · {entry.technician}
+                                        </span>
+                                        {entry.notes && (
+                                          <span className="text-[10px] text-slate-400 block truncate max-w-[240px]" title={entry.notes}>
+                                            {entry.notes}
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    );
-                  })}
-                </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Expanded Contractor Day-by-Day Accumulative Monitoring (All / Filtered Milestones) */}
                 {showAllMilestonesMonitoring && (() => {

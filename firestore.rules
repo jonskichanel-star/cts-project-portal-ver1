@@ -208,12 +208,12 @@ service cloud.firestore {
           'id', 'ownerId', 'code', 'name', 'description', 'dashboardDivision',
           'projectType', 'region', 'leadTechnician', 'contractor', 'clientOperator',
           'startDate', 'actualCompletionDate', 'targetEndDate', 'ctsRfsDate',
-          'originalCtsRfsDate', 'approvedEotRfsDate', 'eotApplications',
+          'originalCtsRfsDate', 'approvedEotRfsDate', 'eotApplications', 'greenbookSubmissions',
           'poNumber', 'poValue', 'poDate', 'sofDate', 'poStatus', 'poProgress',
           'poVendor', 'poRemarks', 'linkedFinancePoId', 'poDocumentName', 'poDocumentSizeBytes',
           'voPos', 'totalPoValue', 'budget', 'overallProgress', 'status',
           'projectStatus', 'wayleave', 'milestones', 'photos', 'handoverDocuments',
-          'recentUpdates', 'checkInOutLogs', 'coordinates', 'startCoordinates', 'endCoordinates',
+          'recentUpdates', 'checkInOutLogs', 'safetyDocuments', 'coordinates', 'startCoordinates', 'endCoordinates',
           'kmlFileName', 'kmlUploadedAt', 'kmlRoutePoints', 'kmlRoutes',
           'kmlPlacemarks', 'kmlTotalDistanceKm',
           'siteAddress', 'lastSyncAt', 'updatedBy', 'updatedByRole',
@@ -235,12 +235,14 @@ service cloud.firestore {
         data.recentUpdates is list && data.recentUpdates.size() <= 100 &&
         data.get('checkInOutLogs', []) is list && data.get('checkInOutLogs', []).size() <= 200 &&
         data.get('eotApplications', []) is list && data.get('eotApplications', []).size() <= 50 &&
+        data.get('greenbookSubmissions', []) is list && data.get('greenbookSubmissions', []).size() <= 50 &&
         data.get('voPos', []) is list && data.get('voPos', []).size() <= 50 &&
         data.get('handoverDocuments', []) is list && data.get('handoverDocuments', []).size() <= 50 &&
         data.get('kmlRoutePoints', []) is list && data.get('kmlRoutePoints', []).size() <= 250 &&
         data.get('kmlRoutes', []) is list && data.get('kmlRoutes', []).size() <= 25 &&
         data.get('kmlPlacemarks', []) is list && data.get('kmlPlacemarks', []).size() <= 50 &&
         data.get('wayleave', {}) is map &&
+        data.get('safetyDocuments', {}) is map && data.get('safetyDocuments', {}).size() <= 4 &&
         data.get('coordinates', {}) is map &&
         data.get('startCoordinates', {}) is map &&
         data.get('endCoordinates', {}) is map &&
@@ -318,6 +320,7 @@ service cloud.firestore {
           'CHECK_IN_OUT_LOGGED', 'STAGE_DEADLINE_UPDATED', 'COMPLETION_DATE_UPDATED', 'WAYLEAVE_UPDATED',
           'FINANCE_PO_UPLOADED', 'FINANCE_PO_LINKED', 'FINANCE_PO_UPDATED',
           'FINANCE_PO_DELETED', 'EOT_SUBMITTED', 'EOT_REVIEWED',
+          'GREENBOOK_SUBMITTED', 'GREENBOOK_UPDATED',
           'HANDOVER_UPDATED', 'CATALOG_UPDATED', 'ACCESS_LIST_UPDATED',
           'WORKSPACE_SYNCED', 'WORKSPACE_RESET'
         ] &&
@@ -462,7 +465,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'overallProgress', 'status', 'projectStatus', 'actualCompletionDate',
               'milestones', 'photos', 'handoverDocuments', 'recentUpdates', 'checkInOutLogs',
-              'eotApplications', 'lastSyncAt', 'updatedBy', 'updatedByRole', 'updatedAt'
+              'safetyDocuments', 'eotApplications', 'greenbookSubmissions', 'lastSyncAt', 'updatedBy', 'updatedByRole', 'updatedAt'
             ])
           )
         ) &&

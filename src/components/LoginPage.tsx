@@ -22,8 +22,7 @@ import {
 } from '../utils/auth';
 import { getSavedRememberDevice } from '../firebase';
 import { getContractorTheme } from '../data/contractors';
-import maribumiLogoWhite from '../assets/images/maribumi_logo_white_1796294210794.jpg';
-import fiberhomeLogoWhite from '../assets/images/fiberhome_logo_white_1796294212398.jpg';
+import { getContractorLogo } from '../utils/contractorLogos';
 
 interface LoginPageProps {
   projectsCount: number;
@@ -40,39 +39,6 @@ interface LoginPageProps {
     keepSignedIn?: boolean
   ) => void;
   onSignInWithGoogle: (rememberDevice: boolean) => Promise<void>;
-}
-
-interface ContractorLogoMeta {
-  src: string;
-  imgClass: string;
-}
-
-const CONTRACTOR_PORTAL_LOGOS: Record<string, ContractorLogoMeta> = {
-  maribumi: {
-    src: maribumiLogoWhite,
-    imgClass: 'w-full h-full object-cover scale-[1.12]'
-  },
-  fiberhome: {
-    src: fiberhomeLogoWhite,
-    imgClass: 'w-full h-full object-cover scale-[1.12]'
-  },
-  'seri pancar': {
-    src: '/assets/aistudio/seri_pancar_logo_8a27ae5d.png',
-    imgClass: 'w-full h-full object-cover scale-[1.12]'
-  },
-  huawei: {
-    src: '/assets/aistudio/f5a67e1f-caf9-4b91-88e0-9ff2be3a24d2_29639d5b.webp',
-    imgClass: 'w-full h-full object-cover scale-[1.11]'
-  },
-  redhoway: {
-    src: '/assets/aistudio/rw_07d05f61.webp',
-    imgClass: 'w-full h-full object-cover scale-[1.07]'
-  }
-};
-
-function getContractorLogo(contractorName?: string): ContractorLogoMeta | undefined {
-  if (!contractorName) return undefined;
-  return CONTRACTOR_PORTAL_LOGOS[contractorName.trim().toLowerCase()];
 }
 
 function getCorePortalRingClass(role: DashboardRole): string {

@@ -1,8 +1,9 @@
-import { TelecomProject, QueuedOfflineAction, DailyUpdateLog, SitePhoto, MilestoneStage, FinanceUploadedPo } from '../types';
+import { TelecomProject, QueuedOfflineAction, DailyUpdateLog, SitePhoto, MilestoneStage, FinanceUploadedPo, SavedContractorWorker } from '../types';
 import { recalculateProjectMetrics } from './alertEngine';
 
 export const PROJECTS_STORAGE_KEY = 'cts_project_management_data_v1';
 export const FINANCE_POS_STORAGE_KEY = 'cts_finance_uploaded_pos_v1';
+export const SAVED_WORKERS_STORAGE_KEY = 'cts_contractor_saved_workers_v1';
 const PRODUCTION_CLEAN_RESET_FLAG_KEY = 'cts_production_clean_reset_20261201_v1';
 const CUSTOM_CONTRACTORS_KEY = 'cts_custom_contractors_v1';
 const CUSTOM_PROJECT_TYPES_KEY = 'cts_custom_project_types_v1';
@@ -125,6 +126,26 @@ export function clearFinancePos(): void {
     broadcastDashboardSync('financePos');
   } catch (e) {
     console.error('Failed to clear finance POs from localStorage', e);
+  }
+}
+
+export function loadSavedContractorWorkers(): SavedContractorWorker[] {
+  try {
+    const raw = localStorage.getItem(SAVED_WORKERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    console.warn('Failed to load saved contractor workers from localStorage', e);
+    return [];
+  }
+}
+
+export function saveSavedContractorWorkers(workers: SavedContractorWorker[]): void {
+  try {
+    localStorage.setItem(SAVED_WORKERS_STORAGE_KEY, JSON.stringify(workers));
+  } catch (e) {
+    console.error('Failed to save contractor workers to localStorage', e);
   }
 }
 
