@@ -88,6 +88,7 @@ import { SabahMap } from './components/SabahMap';
 import { SlidePresentationModal } from './components/SlidePresentationModal';
 import { LoginPage } from './components/LoginPage';
 import { MasterDashboardSelectorButton } from './components/MasterDashboardSelectorButton';
+import { CtsLogo3D } from './components/CtsLogo3D';
 import {
   AuthSession,
   clearAuthSession,
@@ -157,7 +158,7 @@ const ROLE_STORAGE_KEY = 'cts_dashboard_role_v1';
 
 function getDashboardRoleLabel(role: DashboardRole): string {
   if (role === 'cts-admin') return 'CTS Project Dashboard';
-  if (role === 'cts-network-admin') return 'CTS Project Dashboard (Rollout)';
+  if (role === 'cts-network-admin') return 'CTS Project Dashboard (Network)';
   if (role === 'wayleave-admin') return 'Wayleave Monitor';
   if (role === 'finance-admin') return 'Finance Dept Monitor';
   if (role === 'management-admin') return 'Management Executive';
@@ -2575,7 +2576,7 @@ export default function App() {
         dashboardRole === 'cts-admin'
           ? 'CTS Project Admin'
           : dashboardRole === 'cts-network-admin'
-          ? 'CTS Project Admin (Rollout)'
+          ? 'CTS Project Admin (Network)'
           : 'Finance'
       } updated PO & VO progress for ${recalculated.code} (${recalculated.poStatus || 'Open PO'} • ${recalculated.totalPoValue || recalculated.poValue || 'RM 0'}) — synced to all dashboards.`,
       'success'
@@ -2769,7 +2770,7 @@ export default function App() {
     showToast(
       `EOT ${newEot.eotRefNo} submitted for ${
         target.dashboardDivision === 'cts-network'
-          ? 'CTS Project (Rollout) & CTS Project Admin'
+          ? 'CTS Project (Network) & CTS Project Admin'
           : 'CTS Project Admin'
       } approval (Requested New RFS: ${newEot.requestedNewRfsDate}).`,
       'success'
@@ -3256,7 +3257,7 @@ export default function App() {
                     Full access on{' '}
                     <strong className="text-white font-semibold">
                       {isCtsNetworkDashboard
-                        ? 'CTS Project Dashboard (Rollout)'
+                        ? 'CTS Project Dashboard (Network)'
                         : dashboardRole === 'wayleave-admin'
                         ? 'Wayleave Monitor Dashboard'
                         : dashboardRole === 'finance-admin'
@@ -3587,19 +3588,18 @@ export default function App() {
           />
         </main>
       ) : (
-        /* CTS PROJECT DASHBOARD (MASTER) & CTS PROJECT DASHBOARD (ROLLOUT) */
+        /* CTS PROJECT DASHBOARD (MASTER) & CTS PROJECT DASHBOARD (NETWORK) */
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 w-full space-y-8">
 
           {/* Compact Executive Glass Hero Banner */}
           <div className="glass-panel px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white p-1.5 shadow-md border border-white/80 flex items-center justify-center shrink-0">
-                <img
-                  src="/cts-logo.png"
-                  alt="CTS Company Logo"
-                  className="w-full h-full object-contain"
-                />
-              </div>
+              <CtsLogo3D
+                className="w-12 h-12 sm:w-14 sm:h-14"
+                shape="rounded-xl"
+                paddingClassName="p-1"
+                alt="CTS 3D Company Logo"
+              />
               <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#14B8A6]/18 text-[#5EEAD4] border border-[#14B8A6]/35">
@@ -3609,7 +3609,7 @@ export default function App() {
                       <ShieldCheck className="w-3 h-3" />
                     )}
                     <span>
-                      {isCtsNetworkDashboard ? 'Rollout Operations' : 'Master Oversight'}
+                      {isCtsNetworkDashboard ? 'Network Operations' : 'Master Oversight'}
                     </span>
                   </span>
                   <span className="text-xs text-white/60 font-medium">
@@ -3617,12 +3617,12 @@ export default function App() {
                   </span>
                 </div>
                 <h2 className="text-[24px] leading-snug font-semibold text-white tracking-tight">
-                  {isCtsNetworkDashboard ? 'CTS Project Dashboard (Rollout)' : 'CTS Project Dashboard'}
+                  {isCtsNetworkDashboard ? 'CTS Project Dashboard (Network)' : 'CTS Project Dashboard'}
                 </h2>
                 <p className="text-[14px] text-white/70 truncate max-w-2xl">
                   {isCtsNetworkDashboard
-                    ? 'Live-synced rollout completions vs. target RFS, Sabah GPS routes, and site records.'
-                    : 'Live-synced across CTS Project, Rollout, Wayleave, Finance, Management & all Contractor Portals.'}
+                    ? 'Live-synced network completions vs. target RFS, Sabah GPS routes, and site records.'
+                    : 'Live-synced across CTS Project, Network, Wayleave, Finance, Management & all Contractor Portals.'}
                 </p>
               </div>
             </div>
@@ -3699,7 +3699,7 @@ export default function App() {
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[13px] font-semibold uppercase tracking-[0.08em] text-white/70">
-                02 · {isCtsNetworkDashboard ? 'Rollout Site Directory & Filters' : 'Project Directory & Filters'}
+                02 · {isCtsNetworkDashboard ? 'Network Site Directory & Filters' : 'Project Directory & Filters'}
               </h3>
               <span className="text-xs font-medium text-white/55 tabular-nums">
                 Showing {filteredProjects.length} of {activeCtsProjects.length}
@@ -3713,7 +3713,7 @@ export default function App() {
               financePos={financePos}
               dashboardTitle={
                 isCtsNetworkDashboard
-                  ? 'CTS Project List (Rollout)'
+                  ? 'CTS Project List (Network)'
                   : 'CTS Project List'
               }
               showDivisionBadge={false}
@@ -3855,7 +3855,7 @@ export default function App() {
                   heightClass="h-[420px]"
                   title={
                     isCtsNetworkDashboard
-                      ? 'CTS Project (Rollout) — Sabah Geographic Corridor Map (Start → End GPS Routes)'
+                      ? 'CTS Project (Network) — Sabah Geographic Corridor Map (Start → End GPS Routes)'
                       : 'Sabah Geographic Network Map (Start → End GPS Routes)'
                   }
                   subtitle={`Plotting ${filteredProjects.length} site corridor${filteredProjects.length !== 1 ? 's' : ''} across Sabah • Click any Start (S) or End (E) route pin to inspect`}
@@ -4087,7 +4087,7 @@ export default function App() {
         </div>
       )}
 
-      {/* CTS Project / CTS Project (Rollout) Slide Presentation Generator Modal */}
+      {/* CTS Project / CTS Project (Network) Slide Presentation Generator Modal */}
       <SlidePresentationModal
         isOpen={isSlidePresentationOpen}
         onClose={() => setIsSlidePresentationOpen(false)}
@@ -4100,11 +4100,11 @@ export default function App() {
         initialDistrict={filters.region}
         defaultTitle={
           isCtsNetworkDashboard
-            ? 'CTS Project (Rollout) Progress Presentation'
+            ? 'CTS Project (Network) Progress Presentation'
             : 'CTS Project Progress Presentation'
         }
         dashboardLabel={
-          isCtsNetworkDashboard ? 'CTS Project Dashboard (Rollout)' : 'CTS Project Dashboard'
+          isCtsNetworkDashboard ? 'CTS Project Dashboard (Network)' : 'CTS Project Dashboard'
         }
       />
 

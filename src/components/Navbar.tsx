@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { CtsLogo3D } from './CtsLogo3D';
 import {
   Bell,
   Briefcase,
@@ -172,7 +173,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const activeDashboardTitle = isCtsAdmin
     ? 'CTS Project Dashboard'
     : isCtsNetworkAdmin
-    ? 'CTS Project Dashboard (Rollout)'
+    ? 'CTS Project Dashboard (Network)'
     : isWayleaveAdmin
     ? 'Wayleave Monitor'
     : isFinanceAdmin
@@ -219,7 +220,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     {
       id: 'btn-role-cts-network-admin',
       role: 'cts-network-admin',
-      label: 'CTS Project (Rollout)',
+      label: 'CTS Project (Network)',
       count: ctsNetworkCount,
       icon: <Network className="w-4 h-4 shrink-0" />,
       isActive: isCtsNetworkAdmin && currentView === 'dashboard'
@@ -260,13 +261,12 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="flex items-center gap-3 group shrink-0 min-w-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#14B8A6] rounded-xl"
               title={`Return to ${activeDashboardTitle}`}
             >
-              <div className="w-9 h-9 rounded-xl bg-white/95 p-1 shadow-sm border border-white/40 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-[1.03]">
-                <img
-                  src="/cts-logo.png"
-                  alt="CTS Company Logo"
-                  className="w-full h-full object-contain"
-                />
-              </div>
+              <CtsLogo3D
+                className="w-9 h-9"
+                shape="rounded-xl"
+                paddingClassName="p-0.5"
+                alt="CTS 3D Company Logo"
+              />
               <div className="min-w-0 flex items-center gap-2">
                 {activeContractorTheme && (
                   <span

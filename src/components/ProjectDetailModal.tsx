@@ -793,7 +793,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                     : 'bg-blue-50 text-blue-800 border-blue-200'
                 }`}
               >
-                {project.dashboardDivision === 'cts-network' ? 'CTS Project (Rollout)' : 'CTS Project'}
+                {project.dashboardDivision === 'cts-network' ? 'CTS Project (Network)' : 'CTS Project'}
               </span>
               {project.projectType && (
                 <span className={`px-2.5 py-0.5 rounded text-xs font-bold border ${
@@ -1843,7 +1843,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                               {canEditPoVoFull ? 'Edit PO & VO (Finance / Master Admin)' : 'Update Main PO & VO Progress'}
                             </span>
                             <span className="text-[11px] text-indigo-700 font-semibold">
-                              Syncs to CTS Project, CTS Project (Rollout) &amp; Finance Dashboards
+                              Syncs to CTS Project, CTS Project (Network) &amp; Finance Dashboards
                             </span>
                           </div>
 
@@ -2760,7 +2760,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                                     <option value={project.leadTechnician} />
                                   )}
                                   <option value="CTS Project (Master)" />
-                                  <option value="CTS Project (Rollout)" />
+                                  <option value="CTS Project (Network)" />
                                   <option value="CTS Finance Department" />
                                 </datalist>
                               </div>

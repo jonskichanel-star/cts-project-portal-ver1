@@ -366,7 +366,7 @@ export const AccessListPage: React.FC<AccessListPageProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
-                  Activate all {totalPortalAccounts} portal usernames &amp; passwords (CTS Admin, Rollout, Wayleave, Finance, Management, Maribumi, Fiberhome, Seri Pancar, Seri Yakin, Huawei &amp; Redhoway) so users can sign in using <strong>only their username &amp; password</strong> and automatically read/save live Firebase data without registering or connecting Google.
+                  Activate all {totalPortalAccounts} portal usernames &amp; passwords (CTS Admin, Network, Wayleave, Finance, Management, Maribumi, Fiberhome, Seri Pancar, Seri Yakin, Huawei &amp; Redhoway) so users can sign in using <strong>only their username &amp; password</strong> and automatically read/save live Firebase data without registering or connecting Google.
                 </p>
               </div>
             </div>

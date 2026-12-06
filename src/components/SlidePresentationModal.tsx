@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { CtsLogo3D } from './CtsLogo3D';
 import {
   X,
   Presentation,
@@ -269,13 +270,12 @@ export const SlidePresentationModal: React.FC<SlidePresentationModalProps> = ({
           {/* Top Executive Cover Header */}
           <div className="flex items-start justify-between gap-3 pt-1 shrink-0">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white p-1.5 shadow-lg flex items-center justify-center shrink-0">
-                <img
-                  src="/cts-logo.png"
-                  alt="CTS Logo"
-                  className="w-full h-full object-contain"
-                />
-              </div>
+              <CtsLogo3D
+                className="w-12 h-12 sm:w-14 sm:h-14"
+                shape="rounded-xl"
+                paddingClassName="p-1"
+                alt="CTS 3D Logo"
+              />
               <div className="min-w-0 space-y-0.5">
                 <p className="text-[10px] font-extrabold tracking-widest uppercase text-blue-400">
                   {dashboardLabel} • Executive Cover &amp; Project Summary
@@ -698,13 +698,12 @@ export const SlidePresentationModal: React.FC<SlidePresentationModalProps> = ({
         {/* Slide Header */}
         <div className="bg-slate-900 text-white px-5 py-3 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-lg bg-white p-1 flex items-center justify-center shrink-0">
-              <img
-                src="/cts-logo.png"
-                alt="CTS Logo"
-                className="w-full h-full object-contain"
-              />
-            </div>
+            <CtsLogo3D
+              className="w-10 h-10"
+              shape="rounded-lg"
+              paddingClassName="p-0.5"
+              alt="CTS 3D Logo"
+            />
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold truncate">{headerMeta.title}</h3>
               <p className="text-[11px] text-slate-300 truncate">{headerMeta.subtitle}</p>

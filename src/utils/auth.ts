@@ -47,7 +47,7 @@ const CORE_DASHBOARD_PORTALS: DashboardPortalMeta[] = [
     displayName: 'CTS Project Admin (Master)',
     portalName: 'CTS Project Dashboard (Master)',
     description:
-      'Master Admin — view & edit all dashboards (CTS Project, CTS Project (Rollout), Wayleave, Finance, Management & Contractors)',
+      'Master Admin — view & edit all dashboards (CTS Project, CTS Project (Network), Wayleave, Finance, Management & Contractors)',
     accentColor: 'blue',
     canSwitchDashboards: true,
     usernames: ['cts.admin1', 'cts.admin2'],
@@ -57,10 +57,10 @@ const CORE_DASHBOARD_PORTALS: DashboardPortalMeta[] = [
     id: 'portal-cts-network-admin',
     role: 'cts-network-admin',
     category: 'core',
-    displayName: 'CTS Project Dashboard (Rollout)',
-    portalName: 'CTS Project Dashboard (Rollout)',
+    displayName: 'CTS Project Dashboard (Network)',
+    portalName: 'CTS Project Dashboard (Network)',
     description:
-      'Dedicated CTS Project (Rollout) monitoring, site registration, alerts, RFS tracking & slide presentations',
+      'Dedicated CTS Project (Network) monitoring, site registration, alerts, RFS tracking & slide presentations',
     accentColor: 'cyan',
     canSwitchDashboards: false,
     usernames: ['cts.rollout1', 'cts.rollout2', 'cts.rollout3', 'cts.rollout4', 'cts.rollout5'],

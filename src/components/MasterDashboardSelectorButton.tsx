@@ -78,8 +78,8 @@ export const MasterDashboardSelectorButton: React.FC<MasterDashboardSelectorButt
     },
     {
       role: 'cts-network-admin',
-      label: 'CTS Project Dashboard (Rollout)',
-      subtitle: 'Rollout site monitoring, KPIs & slide deck',
+      label: 'CTS Project Dashboard (Network)',
+      subtitle: 'Network site monitoring, KPIs & slide deck',
       count: totalProjectsCount,
       icon: <Network className="w-4 h-4 text-[#14B8A6] shrink-0" />
     },

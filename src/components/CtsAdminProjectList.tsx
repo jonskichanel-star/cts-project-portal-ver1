@@ -137,7 +137,7 @@ export const CtsAdminProjectList: React.FC<CtsAdminProjectListProps> = ({
         : 'Normal';
 
       return [
-        project.dashboardDivision === 'cts-network' ? 'CTS Project (Rollout)' : 'CTS Project',
+        project.dashboardDivision === 'cts-network' ? 'CTS Project (Network)' : 'CTS Project',
         project.code,
         project.name,
         project.projectType || '',
@@ -231,7 +231,7 @@ export const CtsAdminProjectList: React.FC<CtsAdminProjectListProps> = ({
                         : 'bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
-                    {project.dashboardDivision === 'cts-network' ? 'Rollout' : 'Master'}
+                    {project.dashboardDivision === 'cts-network' ? 'Network' : 'Master'}
                   </span>
                 )}
                 {rfsAlert && (

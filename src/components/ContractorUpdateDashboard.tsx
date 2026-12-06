@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CtsLogo3D } from './CtsLogo3D';
 import {
   TelecomProject,
   MilestoneStage,
@@ -965,16 +966,13 @@ export const ContractorUpdateDashboard: React.FC<ContractorUpdateDashboardProps>
               </button>
             </div>
 
-            <div
-              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white p-1.5 shadow-md border border-white/80 flex items-center justify-center shrink-0"
+            <CtsLogo3D
+              className="w-14 h-14 sm:w-16 sm:h-16"
+              shape="rounded-2xl"
+              paddingClassName="p-1.5"
+              alt="CTS 3D Company Logo"
               title="CTS Company Logo"
-            >
-              <img
-                src="/cts-logo.png"
-                alt="CTS Company Logo"
-                className="w-full h-full object-contain"
-              />
-            </div>
+            />
           </div>
         </div>
 

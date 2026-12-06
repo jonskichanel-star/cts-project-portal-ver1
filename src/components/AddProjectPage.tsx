@@ -1103,7 +1103,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      CTS Project (Rollout)
+                      CTS Project (Network)
                     </button>
                   </div>
                 ) : (
@@ -1114,7 +1114,7 @@ export const AddProjectPage: React.FC<AddProjectPageProps> = ({
                       ? 'bg-amber-50 text-amber-800 border-amber-200'
                       : 'bg-blue-50 text-blue-700 border-blue-200'
                   }`}>
-                    {dashboardDivision === 'cts-network' ? 'CTS Project Dashboard (Rollout)' : 'CTS Project Dashboard'}
+                    {dashboardDivision === 'cts-network' ? 'CTS Project Dashboard (Network)' : 'CTS Project Dashboard'}
                   </span>
                 )}
               </div>

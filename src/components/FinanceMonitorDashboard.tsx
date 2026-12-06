@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CtsLogo3D } from './CtsLogo3D';
 import {
   Landmark,
   Search,
@@ -1092,7 +1093,7 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
         poDate,
         p.sofDate || '-',
         p.poProgress || '-',
-        p.dashboardDivision === 'cts-network' ? 'CTS Project (Rollout)' : 'CTS Project',
+        p.dashboardDivision === 'cts-network' ? 'CTS Project (Network)' : 'CTS Project',
         p.code,
         p.name,
         p.projectType || '',
@@ -1141,13 +1142,12 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
       {/* Finance Department Banner */}
       <div className="bg-gradient-to-r from-emerald-950 via-teal-900 to-slate-900 rounded-2xl p-4 sm:p-5 text-white shadow-md border border-emerald-800/60 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white p-1.5 shadow-md border border-white/80 flex items-center justify-center shrink-0">
-            <img
-              src="/cts-logo.png"
-              alt="CTS Company Logo"
-              className="w-full h-full object-contain"
-            />
-          </div>
+          <CtsLogo3D
+            className="w-12 h-12 sm:w-14 sm:h-14"
+            shape="rounded-xl"
+            paddingClassName="p-1"
+            alt="CTS 3D Company Logo"
+          />
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-400/20 text-emerald-200 border border-emerald-400/30">
@@ -1162,7 +1162,7 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
               Open PO, PO Status Control, Date PO / VO Date, Live Progress &amp; RFS Date Monitor
             </h2>
             <p className="text-xs text-emerald-100/80">
-              Finance-exclusive control to upload New POs, update PO/VO status (Open PO, PO Closed, PO Cancelled), dates, and values with real-time sync across CTS Project Admin, CTS Project Dashboard (Rollout), Wayleave &amp; Management.
+              Finance-exclusive control to upload New POs, update PO/VO status (Open PO, PO Closed, PO Cancelled), dates, and values with real-time sync across CTS Project Admin, CTS Project Dashboard (Network), Wayleave &amp; Management.
             </p>
           </div>
         </div>
@@ -2368,7 +2368,7 @@ export const FinanceMonitorDashboard: React.FC<FinanceMonitorDashboardProps> = (
                   <span>04. Greenbook / Final Claim Flow Monitor</span>
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Live end-to-end status of Greenbook &amp; Final Claim submissions from Contractor Portals through CTS Project Admin / Rollout to Finance receipt.
+                  Live end-to-end status of Greenbook &amp; Final Claim submissions from Contractor Portals through CTS Project Admin / Network to Finance receipt.
                 </p>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">

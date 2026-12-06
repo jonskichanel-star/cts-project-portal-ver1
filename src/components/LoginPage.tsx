@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CtsLogo3D } from './CtsLogo3D';
 import {
   AlertCircle,
   Building2,
@@ -169,14 +170,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       {/* Centered Top Brand Header + Two-Column Split Cards */}
       <div className="relative z-10 w-full max-w-[1160px] mx-auto px-4 py-6 sm:px-6 lg:px-8">
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-5 mb-6 text-center sm:text-left">
-          <div className="w-20 h-20 sm:w-[88px] sm:h-[88px] rounded-2xl bg-white border border-white/40 shadow-2xl p-2.5 flex items-center justify-center shrink-0">
-            <img
-              src="/cts-logo.png"
-              alt="CTS Company Logo"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain"
-            />
-          </div>
+          <CtsLogo3D
+            className="w-20 h-20 sm:w-[88px] sm:h-[88px]"
+            shape="rounded-2xl"
+            paddingClassName="p-1.5"
+            alt="CTS 3D Company Logo"
+          />
           <h1 className="text-3xl sm:text-[40px] font-extrabold text-white tracking-tight leading-tight drop-shadow-sm">
             CTS Project Dashboard
           </h1>
@@ -212,18 +211,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                             : 'border-white/12 bg-slate-900/45 hover:border-teal-400/45 hover:bg-slate-900/70'
                         }`}
                       >
-                        <div
-                          className={`w-14 h-14 rounded-full bg-white p-2 shadow-md ring-2 ${getCorePortalRingClass(
-                            portal.role
-                          )} flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105`}
-                        >
-                          <img
-                            src="/cts-logo.png"
-                            alt={`${portal.displayName} logo`}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-contain"
-                          />
-                        </div>
+                        <CtsLogo3D
+                          className="w-14 h-14 group-hover:scale-105"
+                          shape="circle"
+                          paddingClassName="p-1.5"
+                          ringClassName={`ring-2 ${getCorePortalRingClass(portal.role)}`}
+                          alt={`${portal.displayName} 3D logo`}
+                          title={portal.displayName}
+                        />
                         <span className="text-[12px] font-semibold text-white leading-snug mt-2.5 line-clamp-2">
                           {portal.displayName}
                         </span>

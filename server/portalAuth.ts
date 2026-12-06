@@ -82,14 +82,14 @@ const DEFAULT_PORTAL_ACCOUNTS: ServerPortalAccount[] = [
     canSwitchDashboards: true
   },
 
-  // ii. CTS Project Dashboard (Rollout) Access (5 accounts)
+  // ii. CTS Project Dashboard (Network) Access (5 accounts)
   {
     id: 'acc-cts-rollout-1',
     username: 'cts.rollout1',
     passwordHash: 'dcd085274986cafe6bd87a76efd1cbd1:dd9eff28ff02d93881d4dde5a0e32189cdd8f5ec0110473dbc02783328ca2c58',
     role: 'cts-network-admin',
-    displayName: 'CTS Rollout Coordinator 1',
-    portalName: 'CTS Project Dashboard (Rollout)',
+    displayName: 'CTS Network Coordinator 1',
+    portalName: 'CTS Project Dashboard (Network)',
     canSwitchDashboards: false
   },
   {
@@ -97,8 +97,8 @@ const DEFAULT_PORTAL_ACCOUNTS: ServerPortalAccount[] = [
     username: 'cts.rollout2',
     passwordHash: '6b1e117d04c1b9594189e5a19b354914:f33756aefb5a9f20b76b105c10a8c93e1a11b4298d100c293a5b30b1738e916b',
     role: 'cts-network-admin',
-    displayName: 'CTS Rollout Coordinator 2',
-    portalName: 'CTS Project Dashboard (Rollout)',
+    displayName: 'CTS Network Coordinator 2',
+    portalName: 'CTS Project Dashboard (Network)',
     canSwitchDashboards: false
   },
   {
@@ -106,8 +106,8 @@ const DEFAULT_PORTAL_ACCOUNTS: ServerPortalAccount[] = [
     username: 'cts.rollout3',
     passwordHash: 'e238b818942e63de176698a5822914e1:467db1d2865bb0d19570ed4ca71173ba8efcf09793a83d048d8b2c88bdd6f985',
     role: 'cts-network-admin',
-    displayName: 'CTS Rollout Coordinator 3',
-    portalName: 'CTS Project Dashboard (Rollout)',
+    displayName: 'CTS Network Coordinator 3',
+    portalName: 'CTS Project Dashboard (Network)',
     canSwitchDashboards: false
   },
   {
@@ -115,8 +115,8 @@ const DEFAULT_PORTAL_ACCOUNTS: ServerPortalAccount[] = [
     username: 'cts.rollout4',
     passwordHash: 'e966f2da488460179e022c2340ae1ac1:a7ca8d6c47d3aa62468e86e90d018e1f47af75c2c7d25d64bf570c4d21818445',
     role: 'cts-network-admin',
-    displayName: 'CTS Rollout Coordinator 4',
-    portalName: 'CTS Project Dashboard (Rollout)',
+    displayName: 'CTS Network Coordinator 4',
+    portalName: 'CTS Project Dashboard (Network)',
     canSwitchDashboards: false
   },
   {
@@ -124,8 +124,8 @@ const DEFAULT_PORTAL_ACCOUNTS: ServerPortalAccount[] = [
     username: 'cts.rollout5',
     passwordHash: '76fe9bb2477eec2b6f5a5f3673168d53:fa649620ca1c75340a25e3b37412b595197f985048ba3eeb694814f928129fbb',
     role: 'cts-network-admin',
-    displayName: 'CTS Rollout Coordinator 5',
-    portalName: 'CTS Project Dashboard (Rollout)',
+    displayName: 'CTS Network Coordinator 5',
+    portalName: 'CTS Project Dashboard (Network)',
     canSwitchDashboards: false
   },
 

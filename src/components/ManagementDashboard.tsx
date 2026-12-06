@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CtsLogo3D } from './CtsLogo3D';
 import {
   Briefcase,
   Search,
@@ -355,7 +356,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
       const po = computeProjectPoSummary(p);
       const rfs = evaluateRfsAlertForProject(p);
       return [
-        p.dashboardDivision === 'cts-network' ? 'CTS Project (Rollout)' : 'CTS Project',
+        p.dashboardDivision === 'cts-network' ? 'CTS Project (Network)' : 'CTS Project',
         p.code,
         p.name,
         p.projectType || '',
@@ -396,13 +397,12 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
       {/* Executive Banner */}
       <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 rounded-2xl p-5 text-white shadow-md border border-indigo-800/60 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white p-1.5 shadow-md border border-white/80 flex items-center justify-center shrink-0">
-            <img
-              src="/cts-logo.png"
-              alt="CTS Company Logo"
-              className="w-full h-full object-contain"
-            />
-          </div>
+          <CtsLogo3D
+            className="w-12 h-12 sm:w-14 sm:h-14"
+            shape="rounded-xl"
+            paddingClassName="p-1"
+            alt="CTS 3D Company Logo"
+          />
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/25 text-indigo-200 border border-indigo-400/30">
@@ -418,7 +418,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               Executive Portfolio Health, RFS Delivery &amp; Financial Exposure
             </h2>
             <p className="text-xs text-slate-300">
-              Live strategic view synced across CTS Project, CTS Project (Rollout), Wayleave, Finance &amp; Contractors — covering Actual Completion vs. CTS Target RFS, contractor scorecards, escalations, and PO + VO commitments.
+              Live strategic view synced across CTS Project, CTS Project (Network), Wayleave, Finance &amp; Contractors — covering Actual Completion vs. CTS Target RFS, contractor scorecards, escalations, and PO + VO commitments.
             </p>
           </div>
         </div>

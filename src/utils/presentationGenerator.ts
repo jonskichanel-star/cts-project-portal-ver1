@@ -1,4 +1,5 @@
 import PptxGenJS from 'pptxgenjs';
+import { CTS_LOGO_3D_SRC } from '../components/CtsLogo3D';
 import { ProjectStatusChoice, TelecomProject, WorkStageAlert } from '../types';
 import { MILESTONE_STAGES, evaluateProjectAlerts, evaluateRfsAlertForProject } from './alertEngine';
 import { computeWorkMilestoneTotals, STAGE_SHORT_LABELS, STAGE_HEX_COLORS } from './stageAccumulation';
@@ -584,7 +585,7 @@ export function buildPresentationReportData(
 
 async function fetchCtsLogoBase64(): Promise<string | null> {
   try {
-    const res = await fetch('/cts-logo.png');
+    const res = await fetch(CTS_LOGO_3D_SRC);
     if (!res.ok) return null;
     const blob = await res.blob();
     return await new Promise<string | null>((resolve) => {
